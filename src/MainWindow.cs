@@ -613,7 +613,6 @@ namespace Gk64Rgb
                 capturing.TryGetValue(i.Key, out before);
                 if (i.Value < before) capturing[i.Key] = i.Value; // released, so it may be pressed again
                 if (i.Value < 0.6 || i.Value - before < 0.5) continue;
-                if (map.Kind == ControllerKind.Guitar && (i.Key == "Up" || i.Key == "Down")) continue; // both come as Strum too
                 capturing = null;
                 chosen = map.Buttons.FirstOrDefault(b => b.Input == i.Key);
                 if (chosen == null) { chosen = new ButtonLight { Input = i.Key, Color = ControllerNames.ColourOf(i.Key) }; map.Buttons.Add(chosen); ButtonsChanged(); }

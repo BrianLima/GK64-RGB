@@ -52,7 +52,6 @@ namespace Gk64Rgb
             string[] inputs = s.Kind == ControllerKind.Guitar ? new[] { "A", "B", "Y", "X", "LB" } : s.Kind == ControllerKind.Drums ? new[] { "B", "Y", "X", "RB", "A" } : s.Kind == ControllerKind.Gamepad ? new[] { "X", "A", "Y", "B" } : new string[0];
             for (int i = 0; i < inputs.Length; i++)
                 m.Buttons.Add(new ButtonLight { Input = inputs[i], Color = ControllerNames.ColourOf(inputs[i]), Keys = Layout.Keys.Where(k => (int)(k.CentreX / Layout.Width * inputs.Length) == i).Select(k => k.Id).ToList() });
-            if (s.Kind == ControllerKind.Guitar) m.Buttons.Add(new ButtonLight { Input = "Strum", Action = ButtonAction.Brightness, Pressed = 25, Released = 100, Keys = Layout.Keys.Select(k => k.Id).ToList() });
             return m;
         }
 
