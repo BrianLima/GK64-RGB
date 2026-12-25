@@ -1,0 +1,189 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+
+namespace Gk64Rgb
+{
+    public enum EngineState { Searching, Running, Off, LayerSwitched, Unsupported, Failed }
+
+    /// Renders the active profile on a background thread and streams it to the keyboard, reconnecting as needed.
+    public sealed class Engine : IDisposable
+    {
+        const int FrameMs = 40;
+        readonly bool useKeyboard;
+        readonly Thread thread;
+        readonly ConcurrentQueue<Key> pressed = new ConcurrentQueue<Key>();
+        volatile bool stopping, on;
+        volatile Profile profile;
+        volatile Rgb[] frame = new Rgb[Protocol.LedCount];
+        volatile int exitLayer;
+
+        /// Raised on the engine thread.
+        public event Action<EngineState, string> StateChanged;
+        EngineState state = (EngineState)(-1);
+        string detail;
+        int reportedLayer;
+        bool layerSwitched;
+        volatile int layer;
+
+        public Engine(Profile start, bool lightingOn, int exitLayer, bool useKeyboard = true)
+        {
+            profile = start.Clone(); on = lightingOn; this.exitLayer = exitLayer; this.useKeyboard = useKeyboard;
+            thread = new Thread(Loop) { IsBackground = true, Name = "Lighting", Priority = ThreadPriority.AboveNormal };
+        }
+
+        public void Start() { thread.Start(); }
+        /// Layer the keyboard last reported, or 0 if not known yet.
+        public int Layer { get { return layer; } }
+        public Rgb[] CurrentFrame { get { return frame; } }
+        public void SetProfile(Profile p) { profile = p.Clone(); }
+        public bool On { get { return on; } set { on = value; } }
+        public int ExitLayer { set { exitLayer = value; } }
+        public void KeyPressed(Key k) { if (pressed.Count < 50) pressed.Enqueue(k); }
+
+        sealed class SaveJob { public int Layer; public Profile Profile; public Action<double> Progress; public Action<string, bool> Done; }
+        volatile SaveJob job;
+
+        /// True while a layer is being written; the app must not exit until it finishes.
+        public bool Saving { get { return job != null; } }
+
+        /// Permanently replaces the lighting of an onboard layer (2-4). done gets null or an error, and whether the layer was touched.
+        /// Both callbacks run on the engine thread.
+        public void SaveToLayer(int number, Profile p, Action<double> progress, Action<string, bool> done)
+        {
+            job = new SaveJob { Layer = number, Profile = p.Clone(), Progress = progress, Done = done };
+        }
+
+        void RunSave(Keyboard keyboard)
+        {
+            SaveJob j = job;
+            if (j == null) return;
+            string error = null;
+            try
+            {
+                if (keyboard == null) { error = "The keyboard is not connected."; return; }
+                int hold;
+                byte[] data = SavedLighting.Build(SavedLighting.Frames(j.Profile, out hold), hold);
+                keyboard.SaveLighting(j.Layer, data, j.Progress);
+                if (!on) keyboard.ShowLayer(j.Layer);
+            }
+            catch (Exception e) { error = e.Message; throw; }
+            finally { job = null; j.Done(error, keyboard != null); }
+        }
+
+        void Report(EngineState s, string d = "")
+        {
+            if (s == state && d == detail && layer == reportedLayer) return;
+            state = s; detail = d; reportedLayer = layer;
+            Action<EngineState, string> h = StateChanged;
+            if (h != null) h(s, d);
+        }
+
+        void Loop()
+        {
+            Keyboard keyboard = null;
+            SoundCapture sound = null;
+            QuietFallback quiet = null;
+            ColourLayer colours = null;
+            Stopwatch clock = Stopwatch.StartNew();
+            double last = 0, phase = 0, nextTry = 0;
+            List<Press> presses = new List<Press>();
+            try
+            {
+                while (!stopping)
+                {
+                    double now = clock.Elapsed.TotalSeconds;
+                    Profile p = profile;
+                    double elapsed = Math.Min(0.25, now - last);
+                    phase += elapsed * Effects.CyclesPerSecond(p.Speed);
+                    last = now;
+                    Key k;
+                    while (pressed.TryDequeue(out k)) presses.Add(new Press(k, phase));
+                    presses.RemoveAll(x => phase - x.At >= Effects.RippleLife);
+                    if (Effects.UsesSound(p.Effect)) { if (sound == null) { sound = new SoundCapture(); quiet = new QuietFallback(); colours = new ColourLayer(); } }
+                    else if (sound != null) { sound.Dispose(); sound = null; }
+                    SoundLevels levels = sound == null ? null : sound.Analyzer.Read(elapsed, p.AutoSensitivity ? p.AverageSeconds : 0);
+                    Rgb[] next = Effects.Render(p, phase, presses, levels);
+                    frame = sound == null ? next : quiet.Apply(p, colours.Apply(p, next, levels, elapsed), levels, elapsed);
+
+                    if (useKeyboard)
+                    {
+                        try
+                        {
+                            if (keyboard == null && now >= nextTry)
+                            {
+                                nextTry = now + 2;
+                                keyboard = Connect();
+                            }
+                            if (keyboard != null) keyboard.ExitLayer = exitLayer;
+                            RunSave(keyboard);
+                            if (keyboard != null)
+                            {
+                                if (on)
+                                {
+                                    layerSwitched = false;
+                                    if (!keyboard.Live) keyboard.EnterLive();
+                                    try
+                                    {
+                                        byte builtIn = Effects.BuiltIn(p.Effect);
+                                        if (builtIn != 0) keyboard.ShowBuiltIn(builtIn, p.Brightness * Protocol.BuiltInBrightnessMax / 100, p.MicSensitivity);
+                                        else keyboard.Show(frame);
+                                    }
+                                    catch (IOException)
+                                    {
+                                        // After an Fn layer switch the keyboard stops answering color updates; that is not a lost connection.
+                                        if (keyboard.LayerChangedByUser == 0) throw;
+                                    }
+                                    layer = keyboard.Layer;
+                                    if (keyboard.LayerChangedByUser != 0) { on = false; layerSwitched = true; }
+                                    else Report(EngineState.Running, sound == null ? "" : sound.Device ?? "?");
+                                }
+                                if (!on)
+                                {
+                                    keyboard.LeaveLive();
+                                    keyboard.Idle();
+                                    layer = keyboard.Layer;
+                                    if (keyboard.LiveWanted) on = true; // the next round starts live lighting
+                                    else Report(layerSwitched ? EngineState.LayerSwitched : EngineState.Off);
+                                }
+                            }
+                        }
+                        catch (Exception e)
+                        {
+                            if (!(e is IOException || e is OperationCanceledException || e is ObjectDisposedException || e is UnauthorizedAccessException)) throw;
+                            if (keyboard != null) { keyboard.Dispose(); keyboard = null; }
+                            Report(EngineState.Failed, e.Message);
+                        }
+                    }
+                    else RunSave(null);
+                    int spare = FrameMs - (int)((clock.Elapsed.TotalSeconds - now) * 1000);
+                    if (spare > 0) Thread.Sleep(spare);
+                }
+            }
+            finally { if (keyboard != null) keyboard.Dispose(); if (sound != null) sound.Dispose(); }
+        }
+
+        Keyboard Connect()
+        {
+            List<string> paths = HidPort.Find();
+            if (paths.Count == 0) { Report(EngineState.Searching); return null; }
+            Keyboard k = new Keyboard(paths[0]);
+            if (k.ModelId != Layout.ModelId)
+            {
+                Report(EngineState.Unsupported, "model " + k.ModelId);
+                k.Dispose();
+                return null;
+            }
+            return k;
+        }
+
+        public void Dispose()
+        {
+            stopping = true;
+            if (thread.IsAlive) thread.Join(4000);
+        }
+    }
+}

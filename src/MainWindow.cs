@@ -1,0 +1,689 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using WpfColor = System.Windows.Media.Color;
+
+namespace Gk64Rgb
+{
+    public sealed class MainWindow : Window
+    {
+        static readonly string[] SwatchColours = { "#FF0000", "#FF6A00", "#FFD500", "#00FF40", "#00E5FF", "#0050FF", "#8A00FF", "#FF0090", "#FFFFFF" };
+
+        readonly AppSettings settings;
+        readonly string settingsPath;
+        readonly Engine engine;
+        readonly KeyWatcher watcher = new KeyWatcher();
+        readonly FrameworkElement ui;
+        readonly List<KeyView> keys = new List<KeyView>();
+        readonly Dictionary<EffectKind, RadioButton> effects = new Dictionary<EffectKind, RadioButton>();
+        readonly Dictionary<Direction, RadioButton> directions = new Dictionary<Direction, RadioButton>();
+        readonly Dictionary<Palette, RadioButton> palettes = new Dictionary<Palette, RadioButton>();
+        static readonly EffectKind[] EffectOrder =
+        {
+            EffectKind.Solid, EffectKind.Breathing, EffectKind.Cycle, EffectKind.Rainbow, EffectKind.Wave, EffectKind.Twinkle, EffectKind.Rain,
+            EffectKind.Fire, EffectKind.Ripple, EffectKind.Reactive, EffectKind.SoundBars, EffectKind.SoundPulse, EffectKind.KeyboardMic, EffectKind.PerKey,
+            EffectKind.BuiltInSingleKey, EffectKind.BuiltInAurora, EffectKind.BuiltInRipple // started from the guide page, listed only while in use
+        };
+        readonly DispatcherTimer preview = new DispatcherTimer(DispatcherPriority.Render), save = new DispatcherTimer();
+        double hue, sat, val;
+        bool syncing;
+        readonly bool animate;
+        string shownPage;
+
+        public bool Exiting;
+        public event Action HiddenToTray, ProfilesChanged, ModeChanged;
+
+        sealed class KeyView { public Key Key; public Border Glow; public TextBlock Label; public Rgb? Last; }
+
+        public MainWindow(AppSettings settings, string settingsPath, Engine engine, bool? dark = null, bool mica = true)
+        {
+            bool darkTheme = dark ?? Theme.Dark;
+            animate = mica && SystemParameters.ClientAreaAnimation; // follows "Animation effects" in Windows settings
+            this.settings = settings; this.settingsPath = settingsPath; this.engine = engine;
+            Title = "GK64 RGB"; Width = 1040; Height = 810; MinWidth = 980; MinHeight = 720;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            using (StreamReader s = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))) ui = (FrameworkElement)XamlReader.Parse(Theme.Apply(s.ReadToEnd(), darkTheme));
+            Background = ((Panel)ui).Background;
+            Content = ui;
+
+            BuildBoard();
+            BuildControls();
+            RefreshProfiles();
+
+            engine.StateChanged += (s, d) => Dispatcher.BeginInvoke(new Action(() => ShowState(s, d)));
+            watcher.Pressed += k => { if (Effects.UsesKeyPresses(settings.Current.Effect)) engine.KeyPressed(k); };
+            SourceInitialized += delegate
+            {
+                IntPtr h = new WindowInteropHelper(this).Handle;
+                int titleDark = darkTheme ? 1 : 0;
+                DwmSetWindowAttribute(h, 20, ref titleDark, 4);
+                if (mica) UseMica(h);
+                watcher.Attach(h);
+                HwndSource.FromHwnd(h).AddHook(Hook);
+            };
+            preview.Interval = TimeSpan.FromMilliseconds(40);
+            preview.Tick += delegate { DrawFrame(); };
+            IsVisibleChanged += delegate { preview.IsEnabled = IsVisible; };
+            save.Interval = TimeSpan.FromMilliseconds(400);
+            save.Tick += delegate { SaveNow(); };
+        }
+
+        IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) { watcher.HandleMessage(msg, l); return IntPtr.Zero; }
+
+        T Find<T>(string name) where T : class { return (T)ui.FindName(name); }
+
+        // ---- keyboard preview -------------------------------------------------------------
+
+        void BuildBoard()
+        {
+            Canvas board = Find<Canvas>("Board");
+            foreach (Key k in Layout.Keys)
+            {
+                TextBlock label = new TextBlock { Text = k.Label, FontSize = k.Label.Length > 1 ? 11.5 : 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                Border cap = new Border { Background = new SolidColorBrush(WpfColor.FromRgb(0x1A, 0x1C, 0x21)), CornerRadius = new CornerRadius(5), Margin = new Thickness(4, 3, 4, 6), Child = label };
+                Border glow = new Border { Width = k.Width, Height = Layout.KeyHeight, CornerRadius = new CornerRadius(8), Child = cap };
+                Canvas.SetLeft(glow, k.X); Canvas.SetTop(glow, k.Y);
+                board.Children.Add(glow);
+                keys.Add(new KeyView { Key = k, Glow = glow, Label = label });
+            }
+            MouseButtonEventHandler down = (s, e) => { if (settings.Current.Effect == EffectKind.PerKey) { board.CaptureMouse(); Paint(e.GetPosition(board), e.RightButton == MouseButtonState.Pressed); } };
+            board.MouseLeftButtonDown += down;
+            board.MouseRightButtonDown += down;
+            board.MouseMove += (s, e) => { if (board.IsMouseCaptured) Paint(e.GetPosition(board), e.RightButton == MouseButtonState.Pressed); };
+            board.MouseUp += delegate { board.ReleaseMouseCapture(); };
+        }
+
+        void Paint(Point p, bool erase)
+        {
+            foreach (KeyView v in keys)
+            {
+                if (p.X < v.Key.X || p.X > v.Key.X + v.Key.Width || p.Y < v.Key.Y || p.Y > v.Key.Y + Layout.KeyHeight) continue;
+                if (erase) settings.Current.Keys.Remove(v.Key.Id); else settings.Current.Keys[v.Key.Id] = settings.Current.Color;
+                Changed();
+                return;
+            }
+        }
+
+        public void DrawFrame()
+        {
+            Rgb[] frame = engine.CurrentFrame;
+            foreach (KeyView v in keys)
+            {
+                Rgb c = frame[v.Key.Led];
+                if (v.Last.HasValue && v.Last.Value.Equals(c)) continue;
+                v.Last = c;
+                // Unlit keys stay visible as dark grey; legends are lifted so they remain readable.
+                v.Glow.Background = new SolidColorBrush(ToWpf(Lift(c, 0x2C)));
+                v.Label.Foreground = new SolidColorBrush(ToWpf(Colour.Mix(Lift(c, 0x8C), new Rgb(255, 255, 255), 0.35)));
+            }
+        }
+
+        static Rgb Lift(Rgb c, int floor)
+        {
+            int max = Math.Max(c.R, Math.Max(c.G, c.B));
+            if (max >= floor) return c;
+            byte add = (byte)(floor - max);
+            return new Rgb((byte)(c.R + add), (byte)(c.G + add), (byte)(c.B + add));
+        }
+
+        static WpfColor ToWpf(Rgb c) { return WpfColor.FromRgb(c.R, c.G, c.B); }
+
+        // ---- controls ---------------------------------------------------------------------
+
+        void BuildControls()
+        {
+            foreach (EffectKind each in EffectOrder)
+            {
+                EffectKind kind = each;
+                RadioButton b = new RadioButton { Content = Mode.EffectNames[(int)kind], GroupName = "effect", Margin = new Thickness(0, 0, 5, 5) };
+                b.Checked += delegate { if (!syncing) { settings.Current.SwitchEffect(kind); Changed(); SyncControls(); } };
+                effects.Add(kind, b);
+                Find<Panel>("EffectButtons").Children.Add(b);
+            }
+            BuildGuide();
+            foreach (Direction each in Enum.GetValues(typeof(Direction)))
+            {
+                Direction d = each;
+                directions.Add(d, AddChoice("Directions", "Move ", d.ToString(), () => settings.Current.RainbowDirection = d));
+            }
+            foreach (Palette each in Enum.GetValues(typeof(Palette)))
+            {
+                Palette choice = each;
+                RadioButton b = AddChoice("PaletteChoices", "Rainbow colors: ", choice.ToString(), () => settings.Current.RainbowPalette = choice);
+                StackPanel look = new StackPanel { Width = 104 };
+                look.Children.Add(new Border { Height = 28, CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 4, 0, 6), Background = PaletteBrush(choice) });
+                look.Children.Add(new TextBlock { Text = choice.ToString(), HorizontalAlignment = HorizontalAlignment.Center });
+                b.Content = look; b.Margin = new Thickness(0, 0, 8, 8);
+                palettes.Add(choice, b);
+            }
+            FillCombo("QuietChoices", "Nothing", QuietFallback.Choices, v => settings.Current.QuietNow = v);
+            FillCombo("ColourChoices", "Own colors", ColourLayer.Choices, v => settings.Current.ColoursNow = v);
+            Slider speed = Find<Slider>("Speed"), brightness = Find<Slider>("Brightness");
+            speed.ValueChanged += delegate { if (!syncing) { int v = (int)Math.Round(speed.Value); if (Averaging) settings.Current.AverageSeconds = v; else if (KeyboardMic) settings.Current.MicSensitivity = v - 1; else settings.Current.Speed = v; Changed(); ShowValues(); } };
+            brightness.ValueChanged += delegate { if (!syncing) { settings.Current.Brightness = (int)Math.Round(brightness.Value); Changed(); ShowValues(); } };
+            OnSwitched(Find<CheckBox>("AutoSensitivity"), v => { settings.Current.AutoSensitivity = v; Changed(); SyncControls(); });
+            Find<Button>("FillAll").Click += delegate { foreach (Key k in Layout.Keys) settings.Current.Keys[k.Id] = settings.Current.Color; Changed(); };
+            Find<Button>("ClearAll").Click += delegate { settings.Current.Keys.Clear(); Changed(); };
+
+            ListBox list = Find<ListBox>("ProfileList");
+            list.SelectionChanged += delegate { if (!syncing && list.SelectedIndex >= 0) SelectProfile(list.SelectedIndex); };
+            TextBox name = Find<TextBox>("ProfileName");
+            name.LostKeyboardFocus += delegate { Rename(name.Text); };
+            name.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) Rename(name.Text); };
+            Find<Button>("NewProfile").Click += delegate
+            {
+                Profile p = settings.Current.Clone();
+                p.Name += " copy";
+                settings.Profiles.Insert(settings.Active + 1, p);
+                SelectProfile(settings.Active + 1);
+                name.Focus(); name.SelectAll();
+            };
+            Find<Button>("DeleteProfile").Click += delegate
+            {
+                if (settings.Profiles.Count < 2) return;
+                Ask("Delete profile?", "This deletes \u201C" + settings.Current.Name + "\u201D from the app.", "Delete", delegate
+                {
+                    settings.Profiles.RemoveAt(settings.Active);
+                    SelectProfile(Math.Min(settings.Active, settings.Profiles.Count - 1));
+                });
+            };
+
+            Find<RadioButton>("TargetMain").Checked += delegate { if (!syncing) SyncColour(); };
+            Find<RadioButton>("TargetBack").Checked += delegate { if (!syncing) SyncColour(); };
+            DragArea(Find<Grid>("Square"), (x, y) => { sat = x; val = 1 - y; PickedColour(); });
+            DragArea(Find<Grid>("Hue"), (x, y) => { hue = Math.Min(y, 0.9999); PickedColour(); });
+            Find<Grid>("Square").SizeChanged += delegate { ShowColour(); };
+            TextBox hex = Find<TextBox>("Hex");
+            hex.TextChanged += delegate { Rgb c; if (!syncing && Colour.TryParse(hex.Text, out c)) { Colour.ToHsv(c, out hue, out sat, out val); PickedColour(false); } };
+            hex.LostKeyboardFocus += delegate { ShowColour(); };
+            foreach (string s in SwatchColours)
+            {
+                string colour = s;
+                Button b = new Button { Width = 24, Height = 24, Margin = new Thickness(0, 0, 5, 0), Cursor = Cursors.Hand, ToolTip = s };
+                b.Template = SwatchTemplate(Colour.Parse(s));
+                b.Click += delegate { Colour.ToHsv(Colour.Parse(colour), out hue, out sat, out val); PickedColour(); };
+                Find<Panel>("Swatches").Children.Add(b);
+            }
+
+            Find<Button>("OpenSettings").Click += delegate { ShowPage("SettingsPage"); };
+            Find<Button>("OpenGuide").Click += delegate { ShowPage("GuidePage"); };
+            Find<Button>("Back").Click += delegate { ShowPage(null); };
+            Find<Button>("OpenKeyboard").Click += delegate { Find<TextBlock>("SaveStatus").Text = ""; ShowPage("KeyboardPage"); };
+            BuildSaveRows();
+            Find<Button>("DialogOk").Click += delegate { CloseDialog(true); };
+            Find<Button>("DialogCancel").Click += delegate { CloseDialog(false); };
+            PreviewKeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Escape && dialogAction != null) { CloseDialog(false); e.Handled = true; } };
+
+            CheckBox on = Find<CheckBox>("LightingOn"), tray = Find<CheckBox>("CloseToTray"), auto = Find<CheckBox>("AutoStart");
+            on.IsChecked = settings.LightingOn; tray.IsChecked = settings.CloseToTray; auto.IsChecked = AutoStart.Enabled;
+            // Checked/Unchecked rather than Click, so accessibility tools can operate these too.
+            OnSwitched(on, v => { settings.LightingOn = engine.On = v; QueueSave(); if (ProfilesChanged != null) ProfilesChanged(); });
+            OnSwitched(tray, v => { settings.CloseToTray = v; QueueSave(); });
+            OnSwitched(auto, v => AutoStart.Enabled = v);
+            string[] layers = { "Standard", "1", "2", "3" };
+            for (int i = 0; i < layers.Length; i++)
+            {
+                int layer = i + 1;
+                RadioButton b = new RadioButton { Content = layers[i], GroupName = "layer", IsChecked = settings.ExitLayer == layer, Margin = new Thickness(0, 0, i < 3 ? 4 : 0, 0), ToolTip = i == 0 ? "The keyboard's standard layer" : "Saved layer " + i };
+                b.Checked += delegate { settings.ExitLayer = layer; engine.ExitLayer = layer; QueueSave(); };
+                Find<Panel>("ExitLayers").Children.Add(b);
+            }
+        }
+
+        static Brush PaletteBrush(Palette p)
+        {
+            LinearGradientBrush brush = new LinearGradientBrush { EndPoint = new Point(1, 0) };
+            for (int i = 0; i <= 24; i++) brush.GradientStops.Add(new GradientStop(ToWpf(Palettes.At(p, i / 24.0)), i / 24.0));
+            return brush;
+        }
+
+        /// A dropdown of effects, with an entry for none of them at the top.
+        void FillCombo(string name, string none, EffectKind[] kinds, Action<EffectKind?> chosen)
+        {
+            ComboBox box = Find<ComboBox>(name);
+            box.Items.Add(new ComboBoxItem { Content = none });
+            foreach (EffectKind k in kinds) box.Items.Add(new ComboBoxItem { Content = Mode.EffectNames[(int)k], Tag = k });
+            box.SelectionChanged += delegate
+            {
+                if (syncing || box.SelectedItem == null) return;
+                chosen((EffectKind?)((ComboBoxItem)box.SelectedItem).Tag);
+                Changed(); SyncControls();
+            };
+        }
+
+        void SyncCombo(string name, EffectKind? value)
+        {
+            foreach (ComboBoxItem i in Find<ComboBox>(name).Items) if ((EffectKind?)i.Tag == value) Find<ComboBox>(name).SelectedItem = i;
+        }
+
+        RadioButton AddChoice(string panel, string spoken, string text, Action chosen)
+        {
+            RadioButton b = new RadioButton { Content = text, GroupName = panel, Margin = new Thickness(0, 0, 5, 5) };
+            System.Windows.Automation.AutomationProperties.SetName(b, spoken + text);
+            b.Checked += delegate { if (!syncing) { chosen(); Changed(); } };
+            Find<Panel>(panel).Children.Add(b);
+            return b;
+        }
+
+        void OnSwitched(CheckBox box, Action<bool> changed)
+        {
+            RoutedEventHandler h = delegate { if (!syncing) changed(box.IsChecked == true); };
+            box.Checked += h; box.Unchecked += h;
+        }
+
+        static ControlTemplate SwatchTemplate(Rgb c)
+        {
+            FrameworkElementFactory f = new FrameworkElementFactory(typeof(Border));
+            f.SetValue(Border.BackgroundProperty, new SolidColorBrush(ToWpf(c)));
+            f.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+            f.SetValue(Border.BorderBrushProperty, new SolidColorBrush(WpfColor.FromArgb(0x40, 0x80, 0x80, 0x80)));
+            f.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            return new ControlTemplate(typeof(Button)) { VisualTree = f };
+        }
+
+        static void DragArea(FrameworkElement area, Action<double, double> moved)
+        {
+            Action<Point> report = p => moved(Clamp01(p.X / area.ActualWidth), Clamp01(p.Y / area.ActualHeight));
+            area.MouseLeftButtonDown += (s, e) => { area.CaptureMouse(); report(e.GetPosition(area)); };
+            area.MouseMove += (s, e) => { if (area.IsMouseCaptured) report(e.GetPosition(area)); };
+            area.MouseLeftButtonUp += delegate { area.ReleaseMouseCapture(); };
+        }
+        static double Clamp01(double x) { return Math.Max(0, Math.Min(1, x)); }
+
+        /// The effect whose colors the color card edits.
+        EffectKind ColourSource { get { return settings.Current.ColoursNow ?? settings.Current.Effect; } }
+
+        bool EditingSecond { get { return Effects.SecondColour(ColourSource) != null && Find<RadioButton>("TargetBack").IsChecked == true; } }
+
+        void PickedColour(bool updateHex = true)
+        {
+            string hex = Colour.ToHex(Colour.FromHsv(hue, sat, val));
+            if (!EditingSecond) settings.Current.Color = hex;
+            else if (ColourSource == EffectKind.SoundBars) settings.Current.Peak = hex;
+            else settings.Current.Background = hex;
+            ShowColour(updateHex);
+            Changed();
+        }
+
+        void SyncColour()
+        {
+            Colour.ToHsv(Colour.Parse(!EditingSecond ? settings.Current.Color : ColourSource == EffectKind.SoundBars ? settings.Current.Peak : settings.Current.Background), out hue, out sat, out val);
+            ShowColour();
+        }
+
+        void ShowColour(bool updateHex = true)
+        {
+            Rgb c = Colour.FromHsv(hue, sat, val);
+            Grid square = Find<Grid>("Square"), strip = Find<Grid>("Hue");
+            Find<Rectangle>("SquareHue").Fill = new SolidColorBrush(ToWpf(Colour.FromHsv(hue, 1, 1)));
+            Canvas.SetLeft(Find<Ellipse>("SquareDot"), sat * square.ActualWidth - 7);
+            Canvas.SetTop(Find<Ellipse>("SquareDot"), (1 - val) * square.ActualHeight - 7);
+            Canvas.SetTop(Find<Rectangle>("HueMark"), hue * strip.ActualHeight - 2);
+            Find<Border>("Current").Background = new SolidColorBrush(ToWpf(c));
+            if (!updateHex) return;
+            bool was = syncing; syncing = true;
+            Find<TextBox>("Hex").Text = Colour.ToHex(c);
+            syncing = was;
+        }
+
+        bool KeyboardMic { get { return settings.Current.Effect == EffectKind.KeyboardMic; } }
+
+        /// With automatic sensitivity the second slider sets the averaging time instead.
+        bool Averaging { get { return Effects.UsesSound(settings.Current.Effect) && settings.Current.AutoSensitivity; } }
+
+        void ShowValues()
+        {
+            Find<TextBlock>("SpeedValue").Text = Averaging ? settings.Current.AverageSeconds + " s" : KeyboardMic ? (settings.Current.MicSensitivity + 1).ToString() : settings.Current.Speed.ToString();
+            Find<TextBlock>("BrightnessValue").Text = settings.Current.Brightness + "%";
+        }
+
+        void SyncControls()
+        {
+            syncing = true;
+            Profile p = settings.Current;
+            effects[p.Effect].IsChecked = true;
+            foreach (KeyValuePair<EffectKind, RadioButton> e in effects)
+                e.Value.Visibility = Effects.BuiltIn(e.Key) == 0 || e.Key == EffectKind.KeyboardMic || e.Key == p.Effect ? Visibility.Visible : Visibility.Collapsed;
+            Slider second = Find<Slider>("Speed");
+            second.Minimum = Averaging ? Profile.MinAverageSeconds : 1;
+            second.Maximum = Averaging ? Profile.MaxAverageSeconds : KeyboardMic ? Protocol.MicSensitivityMax + 1 : 100;
+            second.Value = Averaging ? p.AverageSeconds : KeyboardMic ? p.MicSensitivity + 1 : p.Speed;
+            string secondLabel = Averaging ? "Average over" : Effects.UsesSound(p.Effect) || KeyboardMic ? "Sensitivity" : "Speed";
+            System.Windows.Automation.AutomationProperties.SetName(second, secondLabel);
+            Find<CheckBox>("AutoSensitivity").IsChecked = p.AutoSensitivity;
+            Find<Slider>("Brightness").Value = p.Brightness;
+            Find<TextBox>("ProfileName").Text = p.Name;
+            Find<Button>("DeleteProfile").IsEnabled = settings.Profiles.Count > 1;
+            ShowIf("SpeedPanel", Effects.UsesSpeed(p.Effect));
+            Find<TextBlock>("SpeedLabel").Text = secondLabel;
+            ShowIf("DirectionPanel", p.Effect == EffectKind.Rainbow);
+            ShowIf("SourcePanel", Effects.UsesSound(p.Effect));
+            ShowIf("QuietPanel", Effects.UsesSound(p.Effect));
+            ShowIf("AutoPanel", Effects.UsesSound(p.Effect));
+            ShowIf("PalettePanel", ColourSource == EffectKind.Rainbow);
+            palettes[p.RainbowPalette].IsChecked = true;
+            directions[p.RainbowDirection].IsChecked = true;
+            SyncCombo("QuietChoices", p.QuietNow); SyncCombo("ColourChoices", p.ColoursNow);
+            string whyNot = SavedLighting.WhyNot(p.Effect);
+            Button toKeyboard = Find<Button>("OpenKeyboard");
+            toKeyboard.IsEnabled = whyNot == null;
+            toKeyboard.ToolTip = whyNot;
+            System.Windows.Automation.AutomationProperties.SetHelpText(toKeyboard, whyNot ?? "");
+            ShowIf("PaintPanel", p.Effect == EffectKind.PerKey);
+            ShowIf("PaintHint", p.Effect == EffectKind.PerKey);
+            bool painted = p.ColoursNow == EffectKind.PerKey, pick = Effects.UsesColour(ColourSource) && !painted;
+            ShowIf("ColourPanel", pick);
+            ShowIf("NoColour", !pick && ColourSource != EffectKind.Rainbow);
+            Find<TextBlock>("NoColour").Text = painted ? "This uses the keys you painted. To change them, select the Per-key effect."
+                : KeyboardMic ? "The keyboard listens with its own microphone, under the space bar, and lights itself: the louder the sound, the further the light reaches. The colors are fixed, and the picture shows only those.\n\nIt also works without this app: on the Standard layer, press Fn + \\ until it appears."
+                : Effects.BuiltIn(p.Effect) != 0 ? "The keyboard draws this effect by itself, so the app can only set its brightness, and the picture above stays dark.\n\nIt also works without this app: on the Standard layer, press Fn + \\ until it appears." : Mode.EffectNames[(int)ColourSource] + " uses its own colors, so there is nothing to pick.";
+            string secondColour = Effects.SecondColour(ColourSource);
+            ShowIf("TargetPanel", secondColour != null);
+            Find<RadioButton>("TargetMain").Content = ColourSource == EffectKind.SoundBars ? "Base" : "Main";
+            Find<RadioButton>("TargetBack").Content = secondColour;
+            Find<Canvas>("Board").Cursor = p.Effect == EffectKind.PerKey ? Cursors.Pen : null;
+            ShowValues();
+            SyncColour();
+            syncing = false;
+        }
+
+        void ShowIf(string name, bool visible) { Find<UIElement>(name).Visibility = visible ? Visibility.Visible : Visibility.Collapsed; }
+
+        // ---- dialog -----------------------------------------------------------------------
+
+        Action dialogAction;
+
+        public void Ask(string title, string text, string ok, Action confirmed)
+        {
+            Find<TextBlock>("DialogTitle").Text = title;
+            Find<TextBlock>("DialogText").Text = text;
+            Find<Button>("DialogOk").Content = ok;
+            dialogAction = confirmed;
+            ShowIf("Dialog", true);
+            if (animate)
+            {
+                Find<UIElement>("Dialog").BeginAnimation(OpacityProperty, Ease(0, 1, 200));
+                ScaleTransform grow = new ScaleTransform();
+                Find<UIElement>("DialogBox").RenderTransform = grow;
+                grow.BeginAnimation(ScaleTransform.ScaleXProperty, Ease(1.06, 1, 250));
+                grow.BeginAnimation(ScaleTransform.ScaleYProperty, Ease(1.06, 1, 250));
+            }
+            Find<Button>("DialogCancel").Focus();
+        }
+
+        void CloseDialog(bool confirmed)
+        {
+            Action a = dialogAction;
+            dialogAction = null;
+            ShowIf("Dialog", false);
+            if (confirmed && a != null) a();
+        }
+
+        // ---- pages ------------------------------------------------------------------------
+
+        /// Shows a page in place of the main controls, or the main controls again for null.
+        public void ShowPage(string page)
+        {
+            ShowIf("BoardPage", page == null); ShowIf("ControlsPage", page == null);
+            ShowIf("Back", page != null);
+            ShowIf("SettingsPage", page == "SettingsPage"); ShowIf("KeyboardPage", page == "KeyboardPage"); ShowIf("GuidePage", page == "GuidePage");
+            Find<Button>("OpenGuide").IsEnabled = page != "GuidePage" && !engine.Saving;
+            Find<Button>("OpenSettings").IsEnabled = page != "SettingsPage" && !engine.Saving;
+            if (page != shownPage)
+            {
+                shownPage = page;
+                if (page == null) { Enter("BoardPage", -24); Enter("ControlsPage", -24); } else Enter(page, 48);
+            }
+            RefreshSaveRows();
+        }
+
+        static readonly EffectKind[] BuiltInOrder = { EffectKind.BuiltInSingleKey, EffectKind.BuiltInAurora, EffectKind.BuiltInRipple, EffectKind.KeyboardMic };
+
+        void BuildGuide()
+        {
+            foreach (EffectKind each in BuiltInOrder)
+            {
+                EffectKind kind = each;
+                Button start = new Button { Content = KeyboardGuide.NameOf(kind), Margin = new Thickness(0, 0, 6, 6) };
+                System.Windows.Automation.AutomationProperties.SetName(start, "Start " + KeyboardGuide.NameOf(kind));
+                start.Click += delegate
+                {
+                    settings.Current.SwitchEffect(kind); Changed(); SyncControls();
+                    Find<CheckBox>("LightingOn").IsChecked = true;
+                    ShowPage(null);
+                };
+                Find<Panel>("GuideEffects").Children.Add(start);
+            }
+            foreach (KeyboardGuide.Group g in KeyboardGuide.Groups)
+            {
+                StackPanel card = new StackPanel();
+                card.Children.Add(new TextBlock { Text = g.Title, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
+                if (g.Note != null) card.Children.Add(new TextBlock { Text = g.Note, Style = (Style)ui.FindResource("Note"), Margin = new Thickness(0, 0, 0, 8) });
+                foreach (KeyboardGuide.Shortcut s in g.Shortcuts)
+                {
+                    DockPanel row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+                    row.Children.Add(new TextBlock { Text = s.Keys, Width = 150, FontWeight = FontWeights.SemiBold });
+                    row.Children.Add(new TextBlock { Text = s.Does, TextWrapping = TextWrapping.Wrap });
+                    card.Children.Add(row);
+                }
+                Find<Panel>("GuideCards").Children.Add(new Border { Style = (Style)ui.FindResource("SettingCard"), Child = card });
+            }
+        }
+
+        /// Windows 11 page motion: fade in while gliding a short way into place, quick at first and settling gently.
+        void Enter(string name, double fromBelow)
+        {
+            if (!animate) return;
+            UIElement e = Find<UIElement>(name);
+            TranslateTransform move = new TranslateTransform();
+            e.RenderTransform = move;
+            move.BeginAnimation(TranslateTransform.YProperty, Ease(fromBelow, 0, 350));
+            e.BeginAnimation(OpacityProperty, Ease(0, 1, 250));
+        }
+
+        static DoubleAnimation Ease(double from, double to, int ms)
+        {
+            return new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut } };
+        }
+
+        sealed class SaveRow { public int Layer; public TextBlock Holds; public Button Save, Edit; }
+        readonly List<SaveRow> saveRows = new List<SaveRow>();
+
+        void BuildSaveRows()
+        {
+            for (int layer = Protocol.FirstOnboardLayer; layer <= Protocol.LastOnboardLayer; layer++)
+            {
+                SaveRow row = new SaveRow { Layer = layer };
+                string name = "Layer " + (layer - 1);
+                row.Save = new Button { Content = "Save here", Margin = new Thickness(8, 0, 0, 0) };
+                row.Edit = new Button { Content = "Edit copy", Margin = new Thickness(8, 0, 0, 0) };
+                System.Windows.Automation.AutomationProperties.SetName(row.Save, "Save to " + name);
+                System.Windows.Automation.AutomationProperties.SetName(row.Edit, "Edit copy of " + name);
+                row.Holds = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (Brush)ui.FindResource("Muted") };
+                row.Save.Click += delegate { SaveTo(row.Layer); };
+                row.Edit.Click += delegate { EditCopy(row.Layer); };
+                DockPanel line = new DockPanel();
+                DockPanel.SetDock(row.Save, Dock.Right); DockPanel.SetDock(row.Edit, Dock.Right);
+                line.Children.Add(row.Save); line.Children.Add(row.Edit);
+                line.Children.Add(new TextBlock { Text = name, Width = 70, VerticalAlignment = VerticalAlignment.Center });
+                line.Children.Add(row.Holds);
+                Find<Panel>("SaveLayers").Children.Add(new Border { Style = (Style)ui.FindResource("SettingCard"), Child = line });
+                saveRows.Add(row);
+            }
+        }
+
+        void RefreshSaveRows()
+        {
+            Profile p = settings.Current;
+            bool can = SavedLighting.CanSave(p.Effect), busy = engine.Saving;
+            string effect = Mode.EffectNames[(int)p.Effect];
+            Find<TextBlock>("SaveWhat").Text = "\u201C" + p.Name + "\u201D with the " + effect + " effect";
+            Find<TextBlock>("SaveNote").Text = !can ? SavedLighting.WhyNot(p.Effect) + " Pick another effect to save this profile."
+                : Effects.UsesSpeed(p.Effect) ? "Choose a layer. The keyboard plays animations at about 10 steps per second, so they look less smooth than live." : "Choose a layer.";
+            foreach (SaveRow row in saveRows)
+            {
+                Profile saved = settings.SavedOn(row.Layer);
+                row.Holds.Text = saved == null ? "Nothing saved from this app" : saved.Name + " (" + Mode.EffectNames[(int)saved.Effect] + ")";
+                row.Save.IsEnabled = can && !busy;
+                row.Edit.IsEnabled = saved != null && !busy;
+            }
+            Find<Button>("Back").IsEnabled = !busy;
+        }
+
+        void SaveTo(int layer)
+        {
+            Profile p = settings.Current.Clone();
+            string name = "layer " + (layer - 1);
+            Ask("Replace the lighting on " + name + "?", "Your keyboard's " + name + " will be replaced with \u201C" + p.Name + "\u201D. This is permanent: what is there now can't be recovered.\n\nYour key mappings and macros don't change.",
+                "Replace", delegate { StartSave(layer, p, name); });
+        }
+
+        void StartSave(int layer, Profile p, string name)
+        {
+            ProgressBar bar = Find<ProgressBar>("SaveProgress");
+            TextBlock status = Find<TextBlock>("SaveStatus");
+            bar.Value = 0; bar.Visibility = Visibility.Visible;
+            status.Text = "Saving to " + name + ". Keep the keyboard plugged in.";
+            double shown = 0;
+            engine.SaveToLayer(layer, p,
+                x => { if (x - shown < 0.01 && x < 1) return; shown = x; Dispatcher.BeginInvoke(new Action(() => bar.Value = x)); },
+                (error, touched) => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    bar.Visibility = Visibility.Hidden;
+                    if (error == null) settings.RememberSaved(layer, p); else if (touched) settings.ForgetSaved(layer);
+                    SaveNow();
+                    status.Text = error != null ? "Not saved. " + error + (touched ? " The lighting on " + name + " may be incomplete, so save to it again." : "")
+                        : "Saved to " + name + "." + (engine.On ? " To see it, turn off Live lighting and switch the keyboard to that layer." : " The keyboard is showing it now.");
+                    ShowPage(Find<UIElement>("KeyboardPage").Visibility == Visibility.Visible ? "KeyboardPage" : null);
+                })));
+            ShowPage("KeyboardPage");
+        }
+
+        void EditCopy(int layer)
+        {
+            Profile p = settings.SavedOn(layer).Clone();
+            p.Name += " (layer " + (layer - 1) + ")";
+            settings.Profiles.Insert(settings.Active + 1, p);
+            SelectProfile(settings.Active + 1);
+            ShowPage(null);
+        }
+
+        // ---- profiles ---------------------------------------------------------------------
+
+        public void SelectProfile(int index)
+        {
+            CloseDialog(false);
+            settings.Active = index;
+            Changed();
+            RefreshProfiles();
+            RefreshSaveRows();
+        }
+
+        void Rename(string name)
+        {
+            name = name.Trim();
+            if (name.Length == 0 || name == settings.Current.Name) { Find<TextBox>("ProfileName").Text = settings.Current.Name; return; }
+            settings.Current.Name = name;
+            QueueSave();
+            RefreshProfiles();
+        }
+
+        void RefreshProfiles()
+        {
+            syncing = true;
+            ListBox list = Find<ListBox>("ProfileList");
+            list.Items.Clear();
+            foreach (Profile p in settings.Profiles) list.Items.Add(new ListBoxItem { Content = new TextBlock { Text = p.Name, TextTrimming = TextTrimming.CharacterEllipsis } });
+            list.SelectedIndex = settings.Active;
+            list.ScrollIntoView(list.SelectedItem);
+            syncing = false;
+            SyncControls();
+            if (ProfilesChanged != null) ProfilesChanged();
+        }
+
+        void Changed() { engine.SetProfile(settings.Current); QueueSave(); ShowMode(); }
+        void QueueSave() { save.Stop(); save.Start(); }
+
+        public void SaveNow()
+        {
+            save.Stop();
+            try { settings.Save(settingsPath); }
+            catch (Exception e)
+            {
+                if (!(e is IOException || e is UnauthorizedAccessException)) throw;
+                Find<TextBlock>("Status").Text = "Could not save your settings: " + e.Message;
+            }
+        }
+
+        public void ToggleLighting() { Find<CheckBox>("LightingOn").IsChecked = !engine.On; }
+
+        // ---- status and window ------------------------------------------------------------
+
+        EngineState state = EngineState.Searching;
+
+        public string ModeText { get { return Mode.Describe(state, engine.Layer, settings.Current.Effect); } }
+
+        void ShowMode()
+        {
+            Find<TextBlock>("ModeText").Text = ModeText;
+            if (ModeChanged != null) ModeChanged();
+        }
+
+        public void ShowState(EngineState s, string detail)
+        {
+            state = s;
+            ShowMode();
+            string text; string dot = "#E0A030";
+            switch (s)
+            {
+                case EngineState.Running: text = detail == "" ? "GK64 connected" : detail == "?" ? "GK64 connected. No sound output found." : "GK64 connected, listening to " + detail; dot = "#3DD68C"; break;
+                case EngineState.Off: text = "Live lighting is off. The keyboard is using its own saved lighting."; dot = "#A2A8B3"; break;
+                case EngineState.LayerSwitched: text = "You switched layers on the keyboard, so live lighting stopped. Turn it on here or switch back to the live layer to resume."; break;
+                case EngineState.Unsupported: text = "This keyboard is a different version (" + detail + ") that the app doesn't support."; break;
+                case EngineState.Failed: text = "Reconnecting. If this continues, close other keyboard lighting apps. (" + detail + ")"; break;
+                default: text = "Keyboard not found. Connect it with the USB cable."; break;
+            }
+            Find<TextBlock>("Status").Text = text;
+            Find<TextBlock>("Status").ToolTip = text;
+            Find<Ellipse>("StatusDot").Fill = new SolidColorBrush(ToWpf(Colour.Parse(dot)));
+            // Layer shortcuts on the keyboard pause and resume live lighting for now only; the saved preference stays as it is.
+            // The engine is asked rather than the state, which may be out of date if the switch was just clicked.
+            if (s != EngineState.LayerSwitched && s != EngineState.Running) return;
+            syncing = true; Find<CheckBox>("LightingOn").IsChecked = engine.On; syncing = false;
+        }
+
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            if (engine.Saving) { Exiting = false; e.Cancel = true; return; } // stopping halfway would leave a layer incomplete
+            if (!Exiting && settings.CloseToTray) { e.Cancel = true; Hide(); if (HiddenToTray != null) HiddenToTray(); }
+            base.OnClosing(e);
+        }
+
+        /// The Windows 11 backdrop. Older versions of Windows refuse it and keep the plain background.
+        void UseMica(IntPtr h)
+        {
+            int backdrop = 2;
+            if (DwmSetWindowAttribute(h, 38, ref backdrop, 4) != 0) return;
+            HwndSource.FromHwnd(h).CompositionTarget.BackgroundColor = Colors.Transparent;
+            Margins all = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+            DwmExtendFrameIntoClientArea(h, ref all);
+            Background = Brushes.Transparent;
+            ((Panel)ui).Background = Brushes.Transparent;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct Margins { public int Left, Right, Top, Bottom; }
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref Margins m);
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int size);
+    }
+}
