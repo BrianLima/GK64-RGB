@@ -46,8 +46,22 @@ static class Probe
         catch (Exception e) { Console.WriteLine("FAILED: " + e); return 1; }
     }
     /// "controller [seconds]": shows what a connected game controller reports.
+    /// Opens and closes every controller directly many times over, Xbox-style ones too, to show that neither upsets the app.
+    static void Reopen(int times)
+    {
+        foreach (HidPad.Found f in HidPad.Find())
+        {
+            int opened = 0, read = 0;
+            for (int i = 0; i < times; i++)
+                using (HidPad p = HidPad.Open(f.Path)) { if (p == null) continue; opened++; Thread.Sleep(i % 5); if (p.Inputs != null) read++; }
+            Console.WriteLine(f.Id + (f.XboxStyle ? " (Xbox-style)" : "") + ": opened " + opened + " of " + times + ", still readable " + read);
+        }
+        GC.Collect(); GC.WaitForPendingFinalizers();
+    }
+
     static int Controller(int seconds)
     {
+        Reopen(300);
         using (ControllerReader r = new ControllerReader())
         {
             string last = null;

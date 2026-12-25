@@ -51,14 +51,46 @@ static class Shot
         }
     }
 
+    /// Swaps and unplugs made-up controllers while their buttons are being set up, in every order, with "Add button" waiting or not.
+    static void Swap(string temp)
+    {
+        AppSettings s = AppSettings.Load(temp);
+        s.Current.Effect = EffectKind.Controller;
+        ControllerState xbox = new ControllerState { Id = "xbox", Name = "Xbox controller", Kind = ControllerKind.Gamepad }, guitar = new ControllerState { Id = "guitar", Name = "Guitar", Kind = ControllerKind.Guitar }, other = new ControllerState { Id = "other", Name = "Game controller", Kind = ControllerKind.Other };
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        System.Reflection.FieldInfo connected = typeof(Engine).GetField("controller", hidden);
+        System.Reflection.MethodInfo watch = typeof(MainWindow).GetMethod("WatchController", hidden);
+        using (Engine e = new Engine(s.Current, true, 1, false))
+        {
+            MainWindow w = new MainWindow(s, temp, e, true, false) { Left = -5000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false, ShowActivated = false };
+            w.Show();
+            w.SetUpButtons();
+            Random r = new Random(1);
+            ControllerState[] all = { null, xbox, guitar, other, null };
+            System.Windows.Controls.Button add = (System.Windows.Controls.Button)((FrameworkElement)w.Content).FindName("AddButton");
+            for (int i = 0; i < 2000; i++)
+            {
+                ControllerState c = all[r.Next(all.Length)];
+                if (c != null) { c = new ControllerState { Id = c.Id, Name = c.Name, Kind = c.Kind }; c.Inputs = new System.Collections.Generic.Dictionary<string, double>(); foreach (string k in "A B Up Down 1 2".Split(' ')) c.Inputs[k] = r.Next(2); }
+                connected.SetValue(e, c);
+                if (r.Next(3) == 0 && add.IsEnabled) add.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                if (r.Next(10) == 0) { w.ShowPage(null); w.SetUpButtons(); }
+                watch.Invoke(w, null); w.DrawFrame();
+                if (i % 20 == 0) w.UpdateLayout();
+            }
+            w.Exiting = true; w.Close();
+        }
+        Console.WriteLine("2000 controller changes on the setup page, no errors");
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
         string temp = Path.Combine(Path.GetTempPath(), "gk64-shot-" + Guid.NewGuid().ToString("N"), "s.json");
-        if (Array.IndexOf(args, "readme") > 0)
+        if (Array.IndexOf(args, "readme") > 0 || Array.IndexOf(args, "swap") > 0)
         {
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            Readme(args[0], temp);
+            if (Array.IndexOf(args, "swap") > 0) Swap(temp); else Readme(args[0], temp);
             if (Directory.Exists(Path.GetDirectoryName(temp))) Directory.Delete(Path.GetDirectoryName(temp), true);
             return;
         }
