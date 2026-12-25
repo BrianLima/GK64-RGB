@@ -64,7 +64,8 @@ public static class AutoSensitivityTests
     {
         SoundAnalyzer a = new SoundAnalyzer();
         Check.True(Play(a, 0, 0.02, 0.5, 30).Playing, "playing");
-        Check.True(!a.Read(0.04, 30).Playing && !Play(a, 0, 0, 0.5, 30).Playing, "silent");
+        Check.True(a.Read(0.04, 30).Playing, "one late packet is not a pause");
+        Check.True(!a.Read(0.2, 30).Playing && !Play(a, 0, 0, 0.5, 30).Playing, "silent");
     }
 
     public static void AutomaticIgnoresTheSensitivitySlider()

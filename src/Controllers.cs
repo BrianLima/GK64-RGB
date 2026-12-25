@@ -88,9 +88,56 @@ namespace Gk64Rgb
             return int.TryParse(input, out number) ? "Button " + number : input;
         }
 
+        /// The id an Xbox-style controller's buttons are saved under. Some report no product number (0), though Windows lists one.
+        /// Null means it is not listed yet: ask again a little later, and the last time with settle.
+        public static string IdFor(int vendor, int product, int kind, IEnumerable<string> listed, IEnumerable<string> taken, bool settle)
+        {
+            string prefix = "VID_" + vendor.ToString("X4") + "&PID_";
+            if (product != 0) return prefix + product.ToString("X4");
+            List<string> free = listed.Where(id => id.StartsWith(prefix)).ToList();
+            foreach (string id in taken) free.Remove(id);
+            return free.FirstOrDefault() ?? (settle || vendor == 0 ? "XINPUT_" + kind : null);
+        }
+
         public static string ColourOf(string input)
         {
             switch (input) { case "A": return "#00FF20"; case "B": return "#FF0000"; case "Y": return "#FFC800"; case "X": return "#0050FF"; case "LB": case "RB": return "#FF5000"; default: return "#00B4FF"; }
+        }
+    }
+
+    /// Whether a controller is being played, judged by presses rather than by what is on: some have switches that stay on.
+    public class PadUse
+    {
+        const int StuckMs = 2000;
+        Dictionary<string, double> before;
+        int? lastPress;
+        bool active;
+        /// Something went from released to pressed in the latest reading.
+        public bool Rose { get; private set; }
+
+        static bool Counts(KeyValuePair<string, double> i) { return i.Value > 0.5 && i.Key != "Tilt"; } // a guitar standing upright is not being played
+
+        /// Times are in milliseconds.
+        public void Update(Dictionary<string, double> inputs, int now)
+        {
+            double was;
+            active = inputs.Any(Counts);
+            Rose = active && before != null && inputs.Any(i => Counts(i) && !(before.TryGetValue(i.Key, out was) && was > 0.5));
+            if (Rose) lastPress = now;
+            before = inputs;
+        }
+
+        /// The latest reading was the same as the one before.
+        public void Unchanged() { Rose = false; }
+
+        /// The controller to follow: the one in use until another is pressed while it is idle, or the first one if there is none.
+        public static PadUse Choose(IEnumerable<PadUse> all, PadUse used, int now)
+        {
+            if (used != null && !all.Contains(used)) used = null;
+            PadUse pressed = all.FirstOrDefault(p => p != used && p.Rose);
+            if (used == null) return pressed ?? all.FirstOrDefault();
+            bool busy = used.active && used.lastPress != null && now - used.lastPress.Value < StuckMs;
+            return pressed != null && !busy ? pressed : used;
         }
     }
 
@@ -149,6 +196,12 @@ namespace Gk64Rgb
         sealed class Slide { public double Level, Goal; }
         readonly Dictionary<string, Slide> slides = new Dictionary<string, Slide>();
         double phase;
+        readonly Dictionary<string, double> held = new Dictionary<string, double>();
+        const double Press = 0.3; // how much further than a moment ago counts as a new press
+
+        /// Lights of the buttons pressed since the previous call, which should not have to wait for the background. Null for none.
+        public bool[] Urgent { get; private set; }
+
         /// Place of each key in its row, shifted by one from row to row.
         static readonly Dictionary<Key, int> Turns = Layout.Keys.GroupBy(k => k.Y).SelectMany(row => row.OrderBy(k => k.X).Select((k, i) => new { Key = k, Turn = i + (int)(row.Key / 56) })).ToDictionary(x => x.Key, x => x.Turn);
 
@@ -169,6 +222,7 @@ namespace Gk64Rgb
         {
             Rgb[] frame = new Rgb[Protocol.LedCount];
             Rgb black = new Rgb();
+            Urgent = null;
             Profile behind = background == null ? Background(p) : null;
             if (background != null) frame = (Rgb[])background.Clone();
             else if (behind != null)
@@ -182,6 +236,8 @@ namespace Gk64Rgb
             {
                 double now, before;
                 if (inputs == null || !inputs.TryGetValue(b.Input, out now)) now = 0;
+                held.TryGetValue(b.Input, out before);
+                if (now - before >= Press) MarkUrgent(b.Keys);
                 levels.TryGetValue(b.Input, out before);
                 if (b.Action == ButtonAction.Color) levels[b.Input] = Math.Max(now, before - elapsed / FadeSeconds);
                 else
@@ -194,6 +250,7 @@ namespace Gk64Rgb
                     s.Level += Math.Max(-step, Math.Min(step, s.Goal - s.Level));
                 }
             }
+            foreach (ButtonLight b in map.Buttons) { double now; held[b.Input] = inputs != null && inputs.TryGetValue(b.Input, out now) ? now : 0; }
             List<ButtonLight> lit = map.Buttons.Where(b => b.Action == ButtonAction.Color && levels[b.Input] > 0).ToList();
             List<ButtonLight> dimmers = map.Buttons.Where(b => b.Action == ButtonAction.Brightness).ToList();
             foreach (Key k in Layout.Keys)
@@ -212,6 +269,12 @@ namespace Gk64Rgb
                 if (dimmer != null) frame[k.Led] = Colour.Mix(black, frame[k.Led], (dimmer.Released + (dimmer.Pressed - dimmer.Released) * slides[dimmer.Input].Level) / 100.0);
             }
             return frame;
+        }
+
+        void MarkUrgent(List<string> keys)
+        {
+            Urgent = Urgent ?? new bool[Protocol.LedCount];
+            foreach (string id in keys) { Key k = Layout.ById(id); if (k != null) Urgent[k.Led] = true; }
         }
     }
 }

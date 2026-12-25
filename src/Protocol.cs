@@ -131,33 +131,52 @@ namespace Gk64Rgb
 
         public static List<byte[]> Frame(Rgb[] colours) { return ChangedFrame(colours, null); }
 
-        /// Only the chunks that differ from the previous frame; empty when nothing changed.
+        /// Only the blocks that differ from the previous frame; empty when nothing changed.
         public static List<byte[]> ChangedFrame(Rgb[] colours, Rgb[] previous)
         {
-            byte[] data = new byte[LedCount * 4];
-            for (int i = 0; i < LedCount; i++)
-            {
-                data[i * 4] = colours[i].R;
-                data[i * 4 + 1] = colours[i].G;
-                data[i * 4 + 2] = colours[i].B;
-                data[i * 4 + 3] = LedAlpha;
-            }
             List<byte[]> reports = new List<byte[]>();
-            for (int offset = 0; offset < data.Length; offset += ChunkSize)
-            {
-                int length = Math.Min(ChunkSize, data.Length - offset);
-                if (previous != null && Same(colours, previous, offset / 4, length / 4)) continue;
-                reports.Add(Chunk(OpLiveLight, 1, data, offset));
-            }
-            if (reports.Count > 0) reports.Add(Command(OpLiveLight, 2));
+            foreach (int start in Blocks(colours, previous)) reports.Add(Block(colours, start));
+            if (reports.Count > 0) reports.Add(ShowBlocks());
             return reports;
         }
 
-        static bool Same(Rgb[] a, Rgb[] b, int start, int count)
+        /// Lights in one block of colors.
+        public const int BlockLights = ChunkSize / 4;
+
+        /// The first light of each of the fewest blocks that cover every light that differs, looking only at the given lights if any,
+        /// and starting the search at light from. The keyboard takes blocks from any light on, as long as they end within its lights.
+        public static List<int> Blocks(Rgb[] colours, Rgb[] previous, bool[] only = null, int from = 0)
         {
-            for (int i = start; i < start + count; i++)
-                if (a[i].R != b[i].R || a[i].G != b[i].G || a[i].B != b[i].B) return false;
-            return true;
+            List<int> starts = new List<int>();
+            bool[] covered = new bool[LedCount];
+            for (int i = 0; i < LedCount; i++)
+            {
+                int led = (from + i) % LedCount;
+                if (covered[led] || only != null && !only[led] || previous != null && Same(colours[led], previous[led])) continue;
+                int start = Math.Min(led, LedCount - BlockLights);
+                starts.Add(start);
+                for (int j = start; j < start + BlockLights; j++) covered[j] = true;
+            }
+            return starts;
         }
+
+        /// The colors of one block. They appear only with ShowBlocks.
+        public static byte[] Block(Rgb[] colours, int start)
+        {
+            byte[] r = new byte[ReportSize];
+            r[1] = OpLiveLight; r[2] = 1;
+            r[3] = (byte)(start * 4); r[4] = (byte)(start * 4 >> 8);
+            r[6] = ChunkSize;
+            for (int i = 0; i < BlockLights; i++)
+            {
+                Rgb c = colours[start + i];
+                r[9 + i * 4] = c.R; r[10 + i * 4] = c.G; r[11 + i * 4] = c.B; r[12 + i * 4] = LedAlpha;
+            }
+            Seal(r);
+            return r;
+        }
+        public static byte[] ShowBlocks() { return Command(OpLiveLight, 2); }
+
+        static bool Same(Rgb a, Rgb b) { return a.R == b.R && a.G == b.G && a.B == b.B; }
     }
 }

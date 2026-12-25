@@ -14,6 +14,7 @@ namespace Gk64Rgb
     {
         const int FrameMs = 40, ControllerFrameMs = 10; // buttons should light up without a noticeable wait
         readonly bool useKeyboard;
+        readonly Func<Keyboard> connect;
         readonly Thread thread;
         readonly ConcurrentQueue<Key> pressed = new ConcurrentQueue<Key>();
         volatile bool stopping, on;
@@ -29,8 +30,9 @@ namespace Gk64Rgb
         bool layerSwitched;
         volatile int layer;
 
-        public Engine(Profile start, bool lightingOn, int exitLayer, bool useKeyboard = true)
+        public Engine(Profile start, bool lightingOn, int exitLayer, bool useKeyboard = true, Func<Keyboard> connect = null)
         {
+            this.connect = connect ?? Connect;
             profile = start.Clone(); on = lightingOn; this.exitLayer = exitLayer; this.useKeyboard = useKeyboard;
             thread = new Thread(Loop) { IsBackground = true, Name = "Lighting", Priority = ThreadPriority.AboveNormal };
         }
@@ -81,10 +83,10 @@ namespace Gk64Rgb
                 int hold;
                 byte[] data = SavedLighting.Build(SavedLighting.Frames(j.Profile, out hold), hold);
                 keyboard.SaveLighting(j.Layer, data, j.Progress);
-                if (!on) keyboard.ShowLayer(j.Layer);
             }
             catch (Exception e) { error = e.Message; throw; }
-            finally { job = null; j.Done(error, keyboard != null); }
+            finally { job = null; j.Done(error, keyboard != null && keyboard.Erased); }
+            if (!on) keyboard.ShowLayer(j.Layer); // the save itself is complete by now
         }
 
         void Report(EngineState s, string d = "")
@@ -105,6 +107,8 @@ namespace Gk64Rgb
             ControllerLayer buttons = null;
             Stopwatch clock = Stopwatch.StartNew();
             double last = 0, phase = 0, nextTry = 0;
+            int seen = 0;
+            Pause pause = new Pause();
             List<Press> presses = new List<Press>();
             try
             {
@@ -124,7 +128,7 @@ namespace Gk64Rgb
                     else if (sound != null) { sound.Dispose(); sound = null; }
                     SoundLevels levels = sound == null ? null : sound.Analyzer.Read(elapsed, drawn.AutoSensitivity ? drawn.AverageSeconds : 0);
                     Rgb[] next = Effects.Render(drawn, phase, presses, levels);
-                    frame = sound == null ? next : quiet.Apply(drawn, colours.Apply(drawn, next, levels, elapsed), levels, elapsed);
+                    if (sound != null) next = quiet.Apply(drawn, colours.Apply(drawn, next, levels, elapsed), levels, elapsed);
                     if (p.Effect == EffectKind.Controller)
                     {
                         if (pads == null) { pads = new ControllerReader(); buttons = new ControllerLayer(); }
@@ -132,9 +136,14 @@ namespace Gk64Rgb
                         ControllerMap map = null;
                         if (pad != null && !maps.TryGetValue(pad.Id, out map)) map = ControllerMap.For(pad);
                         controller = pad; connected = pads.All;
-                        frame = buttons.Apply(p, map, pads.Take(), elapsed, sound == null ? null : frame);
+                        seen = pads.Presses;
+                        next = buttons.Apply(p, map, pads.Take(), elapsed, sound == null ? null : next);
                     }
                     else if (pads != null) { pads.Dispose(); pads = null; controller = null; connected = new ControllerState[0]; }
+                    ControllerReader reader = pads;
+                    int before = seen;
+                    Func<bool> pressedSince = reader == null ? (Func<bool>)null : () => reader.Presses != before;
+                    frame = next; // only once finished: the window may look at any moment
 
                     if (useKeyboard)
                     {
@@ -143,7 +152,7 @@ namespace Gk64Rgb
                             if (keyboard == null && now >= nextTry)
                             {
                                 nextTry = now + 2;
-                                keyboard = Connect();
+                                keyboard = connect();
                             }
                             if (keyboard != null) keyboard.ExitLayer = exitLayer;
                             RunSave(keyboard);
@@ -157,7 +166,7 @@ namespace Gk64Rgb
                                     {
                                         byte builtIn = Effects.BuiltIn(p.Effect);
                                         if (builtIn != 0) keyboard.ShowBuiltIn(builtIn, p.Brightness * Protocol.BuiltInBrightnessMax / 100, p.MicSensitivity);
-                                        else keyboard.Show(frame);
+                                        else keyboard.Show(next, reader == null ? null : buttons.Urgent, pressedSince);
                                     }
                                     catch (IOException)
                                     {
@@ -180,30 +189,25 @@ namespace Gk64Rgb
                         }
                         catch (Exception e)
                         {
-                            if (!(e is IOException || e is OperationCanceledException || e is ObjectDisposedException || e is UnauthorizedAccessException)) throw;
+                            if (!Keyboard.IsLinkError(e)) throw;
                             if (keyboard != null) { keyboard.Dispose(); keyboard = null; }
                             Report(EngineState.Failed, e.Message);
                         }
                     }
                     else RunSave(null);
                     int spare = (pads != null ? ControllerFrameMs : FrameMs) - (int)((clock.Elapsed.TotalSeconds - now) * 1000);
-                    if (spare > 0) Thread.Sleep(spare);
+                    if (spare > 0 && (pressedSince == null || !pressedSince())) pause.Wait(spare);
                 }
             }
-            finally { if (keyboard != null) keyboard.Dispose(); if (sound != null) sound.Dispose(); if (pads != null) pads.Dispose(); }
+            finally { pause.Dispose(); if (keyboard != null) keyboard.Dispose(); if (sound != null) sound.Dispose(); if (pads != null) pads.Dispose(); }
         }
 
         Keyboard Connect()
         {
-            List<string> paths = HidPort.Find();
-            if (paths.Count == 0) { Report(EngineState.Searching); return null; }
-            Keyboard k = new Keyboard(paths[0]);
-            if (k.ModelId != Layout.ModelId)
-            {
-                Report(EngineState.Unsupported, "model " + k.ModelId);
-                k.Dispose();
-                return null;
-            }
+            uint other;
+            Keyboard k = Keyboard.FirstOf(HidPort.Find(), path => new Keyboard(path), out other);
+            if (k == null && other != 0) Report(EngineState.Unsupported, "model " + other);
+            else if (k == null) Report(EngineState.Searching);
             return k;
         }
 

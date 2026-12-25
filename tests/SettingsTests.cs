@@ -28,6 +28,22 @@ public static class SettingsTests
         Check.True(s.Profiles.Count > 0 && s.Current != null && s.LightingOn, "defaults");
     }
 
+    public static void AWrongKindOfNumberCountsAsDamagedToo()
+    {
+        foreach (string speed in new[] { "35.5", "\"fast\"", "99999999999" })
+        {
+            string f = TempFile();
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(f));
+                File.WriteAllText(f, "{\"Profiles\":[{\"Name\":\"Mine\",\"Speed\":" + speed + "}]}");
+                Check.Equal("Rainbow", AppSettings.Load(f).Current.Name, speed);
+                Check.True(File.Exists(f + ".bad"), speed + " kept aside");
+            }
+            finally { Clean(f); }
+        }
+    }
+
     public static void DamagedFileIsKeptAsideAndDefaultsUsed()
     {
         string f = TempFile();

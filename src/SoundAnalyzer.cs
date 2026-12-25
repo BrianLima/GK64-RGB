@@ -10,14 +10,19 @@ namespace Gk64Rgb
     {
         public const int BandCount = 15;
         const int Size = 2048;                    // about 43 ms at 48 kHz
+        const int UsualRate = 48000;
+        const double PauseSeconds = 0.1;          // sound arrives in packets, so a short wait for the next one is not silence
+        const float Loudest = 4;                  // full scale is 1; mixes may go somewhat above
         const double LowHz = 40, HighHz = 14000;
         const double RangeDb = 30, QuietestPeakDb = -50, SilenceDb = -75, FallSeconds = 0.15;
 
         readonly object gate = new object();
         readonly float[] ring = new float[Size];
-        readonly double[] window = new double[Size], re = new double[Size], im = new double[Size], levels = new double[BandCount];
-        int at, sampleRate = 48000;
+        readonly double[] window = new double[Size], re = new double[Size], im = new double[Size], levels = new double[BandCount], db = new double[BandCount];
+        int at, sampleRate = UsualRate, given, together, joined;
+        double part;
         bool fresh;
+        double waited = PauseSeconds;             // time since sound last arrived
         double peakDb = QuietestPeakDb;           // automatic gain for the bass: loudest recent level, sinking slowly
         const double HeadroomDb = 8;              // automatic sensitivity: room above the average for louder moments
         const double MaxBoostDb = 30;             // how far below the loudest band a quiet one may be and still fill its bar
@@ -36,8 +41,17 @@ namespace Gk64Rgb
         {
             lock (gate)
             {
-                sampleRate = rate;
-                for (int i = 0; i < count; i++) { ring[at] = mono[i]; at = (at + 1) % Size; }
+                // High rates are averaged down to about the usual one, or the window would cover too little time.
+                if (rate != given) { given = rate; together = Math.Max(1, (int)Math.Round(rate / (double)UsualRate)); sampleRate = rate / together; joined = 0; part = 0; }
+                for (int i = 0; i < count; i++)
+                {
+                    // An invalid sample would stay in every later level.
+                    float s = float.IsNaN(mono[i]) ? 0 : Math.Max(-Loudest, Math.Min(Loudest, mono[i]));
+                    part += s;
+                    if (++joined < together) continue;
+                    ring[at] = (float)(part / together); at = (at + 1) % Size;
+                    joined = 0; part = 0;
+                }
                 if (count > 0) fresh = true;
             }
         }
@@ -46,19 +60,20 @@ namespace Gk64Rgb
         /// loudness against, or 0 to use the loudest recent level. Every band is measured against its own, so none depends on the others.
         public SoundLevels Read(double seconds, double averageOver = 0)
         {
-            int rate; bool playing;
+            int rate; bool playing, arrived;
             lock (gate)
             {
-                playing = fresh; fresh = false; rate = sampleRate;
+                arrived = fresh; fresh = false; rate = sampleRate;
+                waited = arrived ? 0 : waited + seconds;
+                playing = waited < PauseSeconds;
                 if (!playing) Array.Clear(ring, 0, Size); // nothing arrives while nothing plays
-                for (int i = 0; i < Size; i++) { re[i] = ring[(at + i) % Size] * window[i]; im[i] = 0; }
+                if (arrived) for (int i = 0; i < Size; i++) { re[i] = ring[(at + i) % Size] * window[i]; im[i] = 0; }
             }
-            double[] db = new double[BandCount];
             double loudest = SilenceDb;
-            if (playing) Fft();
+            if (arrived) Fft();
             for (int b = 0; b < BandCount; b++)
             {
-                db[b] = playing ? BandDb(b, rate) : SilenceDb;
+                if (arrived) db[b] = BandDb(b, rate); else if (!playing) db[b] = SilenceDb;
                 loudest = Math.Max(loudest, db[b]);
             }
             peakDb = Math.Max(Math.Max(loudest, QuietestPeakDb), peakDb - 3 * seconds);

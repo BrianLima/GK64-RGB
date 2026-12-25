@@ -112,6 +112,7 @@ namespace Gk64Rgb
             foreach (KeyView v in keys)
             {
                 if (p.X < v.Key.X || p.X > v.Key.X + v.Key.Width || p.Y < v.Key.Y || p.Y > v.Key.Y + Layout.KeyHeight) continue;
+                if (Editing && chosen == null) return; // the controller changed while dragging, and the new one has no buttons yet
                 if (Editing) { chosen.Keys.Remove(v.Key.Id); if (!erase) chosen.Keys.Add(v.Key.Id); ButtonsChanged(); return; }
                 if (erase) settings.Current.Keys.Remove(v.Key.Id); else settings.Current.Keys[v.Key.Id] = settings.Current.Color;
                 Changed();
@@ -900,7 +901,10 @@ namespace Gk64Rgb
             if (name.Length == 0 || name == settings.Current.Name) { Find<TextBox>("ProfileName").Text = settings.Current.Name; return; }
             settings.Current.Name = name;
             QueueSave();
-            RefreshProfiles();
+            // Not RefreshProfiles: this also runs when a click on another profile takes the focus, and that click needs its row to stay.
+            ((TextBlock)((ListBoxItem)Find<ListBox>("ProfileList").Items[settings.Active]).Content).Text = name;
+            Find<TextBox>("ProfileName").Text = name;
+            if (ProfilesChanged != null) ProfilesChanged();
         }
 
         void RefreshProfiles()

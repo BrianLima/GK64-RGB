@@ -1,15 +1,19 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
 
 namespace Gk64Rgb
 {
+    /// What a keyboard is connected through: 65-byte reports both ways. Read blocks, and throws once the connection is gone.
+    public interface IPort : IDisposable { void Write(byte[] report); byte[] Read(); }
+
     /// A connected keyboard. All exchanges are request/response; not thread-safe, so use from one thread.
     public sealed class Keyboard : IDisposable
     {
-        readonly HidPort port;
+        readonly IPort port;
         readonly BlockingCollection<byte[]> replies = new BlockingCollection<byte[]>();
         volatile bool closed;
         readonly LayerWatch watch = new LayerWatch();
@@ -29,9 +33,10 @@ namespace Gk64Rgb
         /// True when the user went to the live layer with those shortcuts while the app was not lighting it.
         public bool LiveWanted { get { return watch.LiveWanted; } }
 
-        public Keyboard(string path)
+        public Keyboard(string path) : this(HidPort.Open(path)) { }
+        public Keyboard(IPort port)
         {
-            port = HidPort.Open(path);
+            this.port = port;
             Thread reader = new Thread(ReadLoop);
             reader.IsBackground = true;
             reader.Start();
@@ -44,6 +49,25 @@ namespace Gk64Rgb
                 ModelId = BitConverter.ToUInt32(Request(Protocol.Command(Protocol.OpInfo, Protocol.InfoModel)), 9);
             }
             catch { Dispose(); throw; }
+        }
+
+        /// The first supported keyboard among several, since other models share the GK64's USB id. Null if there is none;
+        /// other is then the model of one that is not supported, or 0.
+        public static Keyboard FirstOf<T>(IEnumerable<T> all, Func<T, Keyboard> open, out uint other)
+        {
+            other = 0;
+            Exception failed = null;
+            foreach (T each in all)
+            {
+                Keyboard k;
+                try { k = open(each); }
+                catch (Exception e) { if (!IsLinkError(e)) throw; failed = e; continue; }
+                if (k.ModelId == Layout.ModelId) return k;
+                other = k.ModelId;
+                k.Dispose();
+            }
+            if (failed != null) throw new IOException(failed.Message, failed);
+            return null;
         }
 
         void ReadLoop()
@@ -62,6 +86,11 @@ namespace Gk64Rgb
         }
         volatile int waitingFor = -1;
 
+        /// What talking to a keyboard throws when it is unplugged, which depends on what was going on at that moment.
+        public static bool IsLinkError(Exception e) { return e is IOException || e is OperationCanceledException || e is ObjectDisposedException || e is UnauthorizedAccessException; }
+
+        const int QuietMs = 100;
+
         byte[] Request(byte[] report, int timeout = 300)
         {
             if (closed) throw new IOException("Keyboard disconnected");
@@ -72,10 +101,20 @@ namespace Gk64Rgb
             {
                 waitingFor = report[1];
                 port.Write(report);
-                if (replies.TryTake(out reply, timeout)) return reply;
+                if (replies.TryTake(out reply, timeout)) { if (attempt > 0) AwaitQuiet(report[1]); return reply; }
                 if (closed || (Live && watch.Left != 0)) break;
             }
             throw new IOException("Keyboard did not answer command " + report[1].ToString("X2"));
+        }
+
+        /// Replies do not say which command they answer. After a repeat a second one may still be on its way,
+        /// and taking it for the next command's would put every later command out of step.
+        void AwaitQuiet(byte op)
+        {
+            if (op == Protocol.OpSetLayer) return; // reports of layer switches look the same and must not be swallowed
+            byte[] extra;
+            do waitingFor = op; while (replies.TryTake(out extra, QuietMs));
+            waitingFor = -1;
         }
 
         /// The keyboard sometimes ignores live mode right after waking up, so confirm that it accepts a colour and retry if not.
@@ -90,6 +129,7 @@ namespace Gk64Rgb
                     Request(Protocol.Command(Protocol.OpSetLayer, Protocol.LayerLive));
                     foreach (byte[] r in Protocol.Frame(new Rgb[Protocol.LedCount])) Request(r, 200);
                     shown = new Rgb[Protocol.LedCount];
+                    unshown = false;
                     builtInShown = -1;
                     watch.Reset();
                     LiveAttempts = attempt;
@@ -129,17 +169,37 @@ namespace Gk64Rgb
         public void Idle() { if (sincePing.ElapsedMilliseconds > 250) Ping(); }
 
         /// Live mode lapses after a couple of seconds without a ping, so call this continuously even when nothing changes.
-        public void Show(Rgb[] colours)
+        /// Urgent lights, if any, are sent and shown before the rest. As soon as newer says so the rest is left for the next call,
+        /// because sending every key takes about 40 ms and something more important is waiting.
+        public void Show(Rgb[] colours, bool[] urgent = null, Func<bool> newer = null)
         {
-            Idle();
             if (builtInShown >= 0)
             {
                 SetEffect(Protocol.StreamedEffect());
                 shown = new Rgb[Protocol.LedCount]; // changing effect clears the lights
+                unshown = false;
                 builtInShown = -1;
             }
-            foreach (byte[] r in Protocol.ChangedFrame(colours, shown)) Request(r);
-            shown = (Rgb[])colours.Clone();
+            int rest = next;
+            if (urgent != null) Send(colours, Protocol.Blocks(colours, shown, urgent), null);
+            next = rest; // urgent lights jump the queue without moving it
+            Idle();
+            Send(colours, Protocol.Blocks(colours, shown, null, next), newer);
+        }
+
+        void Send(Rgb[] colours, List<int> blocks, Func<bool> newer)
+        {
+            foreach (int start in blocks)
+            {
+                if (newer != null && newer()) return;
+                Request(Protocol.Block(colours, start));
+                Array.Copy(colours, start, shown, start, Protocol.BlockLights);
+                unshown = true;
+                next = (start + Protocol.BlockLights) % Protocol.LedCount;
+            }
+            if (!unshown) return;
+            Request(Protocol.ShowBlocks());
+            unshown = false;
         }
 
         /// Lets the keyboard run one of its own effects. Call continuously, like Show. Only the microphone effect has a sensitivity.
@@ -168,11 +228,14 @@ namespace Gk64Rgb
         /// Permanently replaces the lighting of one onboard layer. The keyboard checks each block it stores and reports the result.
         public void SaveLighting(int layer, byte[] data, Action<double> progress)
         {
+            Erased = false;
             byte[] reset = Protocol.ResetLighting(layer);
-            System.Collections.Generic.List<byte[]> blocks = Protocol.StoreLighting(layer, data);
+            List<byte[]> blocks = Protocol.StoreLighting(layer, data);
             LeaveLive();
             Ping();
+            Erased = true; // without an answer it may have happened all the same
             byte result = Request(reset, 5000)[2];
+            Erased = result == 0;
             if (result != 0) throw new IOException("The keyboard refused to clear the layer (code " + result.ToString("X2") + ")");
             for (int i = 0; i < blocks.Count; i++)
             {
@@ -183,15 +246,20 @@ namespace Gk64Rgb
             }
         }
 
+        /// Whether the last SaveLighting got as far as erasing the layer.
+        public bool Erased { get; private set; }
+
         /// Shows one of the keyboard's own layers.
         public void ShowLayer(int number) { Request(Protocol.Command(Protocol.OpSetLayer, (byte)number)); }
 
         readonly Stopwatch sincePing = Stopwatch.StartNew();
-        Rgb[] shown;
+        Rgb[] shown;    // colors the keyboard has been sent
+        bool unshown;   // some of them do not show yet
+        int next;       // light after the last block sent, so that no part of the keyboard waits longer than the others
 
         public void Dispose()
         {
-            if (!closed) { try { LeaveLive(); } catch (IOException) { } }
+            if (!closed) { try { LeaveLive(); } catch (Exception e) { if (!IsLinkError(e)) throw; } }
             closed = true;
             port.Dispose();
         }

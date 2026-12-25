@@ -25,6 +25,47 @@ public static class ControllerTests
         Check.Equal("#000000", At(new ControllerLayer().Apply(Make(), m, Press("A", 0), 0.01), "Q"), "released");
     }
 
+    public static void NewlyPressedKeysAreMarkedAsUrgentOnce()
+    {
+        ControllerMap m = Map(new ButtonLight { Input = "A", Keys = { "Q", "W" } }, new ButtonLight { Input = "Up", Keys = { "Space" }, Action = ButtonAction.Brightness }, new ButtonLight { Input = "B", Keys = { "Z" } });
+        ControllerLayer l = new ControllerLayer();
+        Func<Dictionary<string, double>, string> urgent = inputs => { l.Apply(Make(EffectKind.Cycle), m, inputs, 0.01); return l.Urgent == null ? "none" : string.Join(" ", Layout.Keys.Where(k => l.Urgent[k.Led]).Select(k => k.Id)); };
+        Check.Equal("none", urgent(Press("A", 0, "B", 0, "Up", 0)));
+        Check.Equal("Q W", urgent(Press("A", 1, "B", 0, "Up", 0)));
+        Check.Equal("none", urgent(Press("A", 1, "B", 0, "Up", 0)), "held");
+        Check.Equal("Space", urgent(Press("A", 0, "B", 0, "Up", 1)), "a brightness button, while A is let go");
+    }
+
+    public static void AButtonThatStaysOnDoesNotLockOutOtherControllers()
+    {
+        PadUse guitar = new PadUse(), throttle = new PadUse();
+        PadUse[] all = { throttle, guitar };
+        throttle.Update(Press("1", 1), 0); guitar.Update(Press("A", 0), 0);
+        Check.True(PadUse.Choose(all, null, 0) == throttle, "the first one to begin with");
+        guitar.Update(Press("A", 1), 100); throttle.Update(Press("1", 1), 100);
+        Check.True(PadUse.Choose(all, throttle, 100) == guitar, "a switch that was on all along is not being used");
+        guitar.Update(Press("A", 1), 500); throttle.Update(Press("1", 0), 500);
+        Check.True(PadUse.Choose(all, guitar, 500) == guitar, "letting go is not using");
+        guitar.Update(Press("A", 1), 600); throttle.Update(Press("1", 1), 600);
+        Check.True(PadUse.Choose(all, guitar, 600) == guitar, "another one does not take over while a button is held");
+        guitar.Update(Press("A", 0), 700); throttle.Update(Press("1", 1), 700);
+        Check.True(PadUse.Choose(all, guitar, 700) == guitar, "nor by just staying on");
+        Check.True(PadUse.Choose(new[] { throttle }, guitar, 800) == throttle && PadUse.Choose(new PadUse[0], guitar, 800) == null, "unplugged");
+        PadUse tilted = new PadUse(); tilted.Update(Press("Tilt", 0), 0); tilted.Update(Press("Tilt", 1), 100);
+        Check.True(PadUse.Choose(new[] { throttle, tilted }, throttle, 5000) == throttle, "tilting is not playing");
+    }
+
+    public static void ControllersWithoutAProductNumberGetTheirOwnId()
+    {
+        string[] listed = { "VID_1430&PID_2883", "VID_1430&PID_2806", "VID_045E&PID_0B13" }, none = new string[0];
+        Check.Equal("VID_045E&PID_028E", ControllerNames.IdFor(0x045E, 0x028E, 1, none, none, false), "the usual case");
+        Check.Equal("VID_1430&PID_2883", ControllerNames.IdFor(0x1430, 0, 7, listed, none, false));
+        Check.Equal("VID_1430&PID_2806", ControllerNames.IdFor(0x1430, 0, 8, listed, new[] { "VID_1430&PID_2883" }, false), "not one that is taken");
+        Check.Equal(null, ControllerNames.IdFor(0x1430, 0, 7, none, none, false), "Windows has not listed it yet: wait");
+        Check.Equal("XINPUT_7", ControllerNames.IdFor(0x1430, 0, 7, none, none, true), "it never was listed");
+        Check.Equal("XINPUT_7", ControllerNames.IdFor(0, 0, 7, listed, none, false), "nothing to wait for");
+    }
+
     public static void HeldButtonsStayHeldBetweenReadings()
     {
         PressMemory m = new PressMemory();

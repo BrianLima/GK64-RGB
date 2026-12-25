@@ -219,12 +219,10 @@ namespace Gk64Rgb
             AppSettings s = null;
             if (File.Exists(file))
             {
-                try { s = new JavaScriptSerializer().Deserialize<AppSettings>(File.ReadAllText(file)); }
-                catch (Exception e)
-                {
-                    if (!(e is ArgumentException || e is InvalidOperationException || e is FormatException)) throw;
-                    File.Copy(file, file + ".bad", true);
-                }
+                string text = File.ReadAllText(file);
+                // The reader has no exception type of its own; a number it cannot convert even gives a plain Exception.
+                try { s = new JavaScriptSerializer().Deserialize<AppSettings>(text); }
+                catch (Exception) { File.Copy(file, file + ".bad", true); }
             }
             s = s ?? new AppSettings();
             s.Repair();

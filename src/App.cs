@@ -59,7 +59,11 @@ namespace Gk64Rgb
                         tray.ShowBalloonTip(5000, "GK64 RGB is still running", "Your lighting stays on. To stop it, right-click this icon and choose Exit.", Forms.ToolTipIcon.Info);
                     };
                     window.Closed += delegate { app.Shutdown(); };
-                    app.SessionEnding += delegate { window.Exiting = true; window.SaveNow(); engine.Dispose(); };
+                    app.SessionEnding += (s, e) =>
+                    {
+                        if (engine.Saving) { e.Cancel = true; return; } // stopping halfway would leave a layer incomplete
+                        window.Exiting = true; window.SaveNow(); engine.Dispose();
+                    };
                     ThreadPool.RegisterWaitForSingleObject(show, delegate { app.Dispatcher.BeginInvoke(new Action(ShowWindow)); }, null, -1, false);
 
                     new WindowInteropHelper(window).EnsureHandle(); // key presses reach the ripple effect even while hidden

@@ -65,7 +65,7 @@ static class Shot
         ControllerState xbox = new ControllerState { Id = "xbox", Name = "Xbox controller", Kind = ControllerKind.Gamepad }, guitar = new ControllerState { Id = "guitar", Name = "Guitar", Kind = ControllerKind.Guitar }, other = new ControllerState { Id = "other", Name = "Game controller", Kind = ControllerKind.Other };
         const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         System.Reflection.FieldInfo connected = typeof(Engine).GetField("controller", hidden), every = typeof(Engine).GetField("connected", hidden);
-        System.Reflection.MethodInfo watch = typeof(MainWindow).GetMethod("WatchController", hidden);
+        System.Reflection.MethodInfo watch = typeof(MainWindow).GetMethod("WatchController", hidden), paint = typeof(MainWindow).GetMethod("Paint", hidden);
         using (Engine e = new Engine(s.Current, true, 1, false))
         {
             MainWindow w = new MainWindow(s, temp, e, true, false) { Left = -5000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false, ShowActivated = false };
@@ -100,11 +100,35 @@ static class Shot
                 if (r.Next(3) == 0 && add.IsEnabled) add.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 if (r.Next(10) == 0) { w.ShowPage(null); w.SetUpButtons(); }
                 watch.Invoke(w, null); w.DrawFrame();
+                // The mouse may still be dragging across the keys while the controller changes.
+                if (typeof(MainWindow).GetProperty("Editing", hidden).GetValue(w, null).Equals(true)) paint.Invoke(w, new object[] { new Point(r.Next(800), r.Next(270)), r.Next(2) == 0 });
                 if (i % 20 == 0) w.UpdateLayout();
             }
             w.Exiting = true; w.Close();
         }
         Console.WriteLine("2000 controller changes on the setup page, no errors");
+        RenameThenClick(temp);
+    }
+
+    /// Types a new profile name and then clicks another profile, which must both work.
+    static void RenameThenClick(string temp)
+    {
+        AppSettings s = AppSettings.Load(temp);
+        s.Active = 0; s.Profiles[0].Name = "Before";
+        using (Engine e = new Engine(s.Current, true, 1, false))
+        {
+            MainWindow w = new MainWindow(s, temp, e, true, false) { Left = -5000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
+            w.Show(); w.Activate();
+            FrameworkElement ui = (FrameworkElement)w.Content;
+            System.Windows.Controls.TextBox name = (System.Windows.Controls.TextBox)ui.FindName("ProfileName");
+            System.Windows.Controls.ListBox list = (System.Windows.Controls.ListBox)ui.FindName("ProfileList");
+            System.Windows.Input.Keyboard.Focus(name); name.Text = "After"; w.UpdateLayout();
+            ((UIElement)list.Items[2]).RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+            string shown = ((System.Windows.Controls.TextBlock)((System.Windows.Controls.ListBoxItem)list.Items[0]).Content).Text;
+            if (s.Profiles[0].Name != "After" || shown != "After" || s.Active != 2 || name.Text != s.Profiles[2].Name) throw new Exception("rename then click: name " + s.Profiles[0].Name + ", listed as " + shown + ", selected " + s.Active + ", name box " + name.Text);
+            Console.WriteLine("Renaming a profile and then clicking another one works");
+            w.Exiting = true; w.Close();
+        }
     }
 
     [STAThread]

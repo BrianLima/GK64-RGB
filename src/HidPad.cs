@@ -45,7 +45,8 @@ namespace Gk64Rgb
             SafeFileHandle h = CreateFile(path, 0x80000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
             IntPtr prepared;
             if (h.IsInvalid || !HidD_GetPreparsedData(h, out prepared)) { h.Dispose(); return null; }
-            return new HidPad(path, h, prepared);
+            try { return new HidPad(path, h, prepared); }
+            catch (Exception) { HidD_FreePreparsedData(prepared); h.Dispose(); return null; } // unplugged between the two
         }
 
         void Loop()

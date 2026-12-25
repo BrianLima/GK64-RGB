@@ -30,8 +30,7 @@ namespace Gk64Rgb
             while (!stopping)
             {
                 try { Listen(); }
-                catch (COMException) { }        // device unplugged, disabled or none present: try again shortly
-                catch (InvalidCastException) { }
+                catch (Exception) { } // device unplugged, disabled or none present, which .NET reports in many ways: try again shortly
                 device = null;
                 for (int i = 0; i < 10 && !stopping; i++) Thread.Sleep(50);
             }
@@ -47,18 +46,19 @@ namespace Gk64Rgb
             Guid iid = typeof(IAudioClient).GUID;
             output.Activate(ref iid, 23, IntPtr.Zero, out o);
             IAudioClient client = (IAudioClient)o;
-            IntPtr format;
-            client.GetMixFormat(out format);
-            int channels = Marshal.ReadInt16(format, 2), rate = Marshal.ReadInt32(format, 4), bits = Marshal.ReadInt16(format, 14);
-            try { client.Initialize(0, 0x00020000, 2000000, 0, format, IntPtr.Zero); } // shared, loopback, 200 ms buffer
-            finally { Marshal.FreeCoTaskMem(format); }
-            iid = typeof(IAudioCaptureClient).GUID;
-            client.GetService(ref iid, out o);
-            IAudioCaptureClient capture = (IAudioCaptureClient)o;
-            client.Start();
-            device = NameOf(output);
+            IAudioCaptureClient capture = null;
             try
             {
+                IntPtr format;
+                client.GetMixFormat(out format);
+                int channels = Marshal.ReadInt16(format, 2), rate = Marshal.ReadInt32(format, 4), bits = Marshal.ReadInt16(format, 14);
+                try { client.Initialize(0, 0x00020000, 2000000, 0, format, IntPtr.Zero); } // shared, loopback, 200 ms buffer
+                finally { Marshal.FreeCoTaskMem(format); }
+                iid = typeof(IAudioCaptureClient).GUID;
+                client.GetService(ref iid, out o);
+                capture = (IAudioCaptureClient)o;
+                client.Start();
+                device = NameOf(output);
                 for (int tick = 1; !stopping; tick++)
                 {
                     int frames;
@@ -79,7 +79,7 @@ namespace Gk64Rgb
                     Thread.Sleep(10);
                 }
             }
-            finally { try { client.Stop(); } catch (COMException) { } Marshal.ReleaseComObject(capture); Marshal.ReleaseComObject(client); }
+            finally { try { client.Stop(); } catch (Exception) { } if (capture != null) Marshal.ReleaseComObject(capture); Marshal.ReleaseComObject(client); }
         }
 
         static float[] ToMono(IntPtr data, int frames, int channels, int bits)

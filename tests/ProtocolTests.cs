@@ -31,9 +31,12 @@ public static class ProtocolTests
         List<byte[]> f = Protocol.Frame(new Rgb[132]);
         Check.Equal(11, f.Count);
         Check.Equal((byte)2, f[10][2], "commit subcommand");
-        Check.Equal((byte)56, f[0][6], "full chunk length");
-        Check.Equal((byte)24, f[9][6], "last chunk length");
-        Check.Equal(504, f[9][3] | f[9][4] << 8, "last chunk offset");
+        for (int i = 0; i < 10; i++)
+        {
+            Check.Equal((byte)56, f[i][6], "chunk length");
+            Check.True((f[i][3] | f[i][4] << 8) + 56 <= 132 * 4, "the keyboard refuses blocks that reach past its last light");
+        }
+        Check.Equal(132 * 4 - 56, f[9][3] | f[9][4] << 8, "last chunk offset");
         foreach (byte[] r in f) Check.True(Protocol.IsValid(r), "checksum");
     }
 
@@ -62,8 +65,30 @@ public static class ChangedFrameTests
         c[102] = new Rgb(1, 0, 0);
         var f = Protocol.ChangedFrame(c, new Rgb[132]);
         Check.Equal(2, f.Count);
-        Check.Equal(7 * 56, f[0][3] | f[0][4] << 8, "offset");
+        Check.Equal(102 * 4, f[0][3] | f[0][4] << 8, "the block starts at the light that changed");
+        Check.Equal((byte)1, f[0][9], "red");
         Check.Equal((byte)2, f[1][2], "commit");
+    }
+
+    static Rgb[] Lit(IEnumerable<Key> keys) { Rgb[] c = new Rgb[132]; foreach (Key k in keys) c[k.Led] = new Rgb(9, 9, 9); return c; }
+
+    public static void AllKeysFitInSevenBlocks()
+    {
+        List<int> starts = Protocol.Blocks(Lit(Layout.Keys), new Rgb[132]);
+        Check.Equal(7, starts.Count, string.Join(" ", starts));
+        foreach (Key k in Layout.Keys) Check.True(starts.Exists(s => k.Led >= s && k.Led < s + 14), k.Id + " is left out");
+    }
+    public static void AThirdOfTheKeyboardNeedsOneBlockPerRow()
+    {
+        Check.Equal(5, Protocol.Blocks(Lit(Layout.Keys.FindAll(k => k.CentreX < 200)), new Rgb[132]).Count);
+    }
+    public static void OnlyTheAskedForLightsCountAndTheStartCanBeAnywhere()
+    {
+        Rgb[] all = Lit(Layout.Keys);
+        bool[] only = new bool[132]; only[70] = true;
+        Check.Equal("70", string.Join(" ", Protocol.Blocks(all, new Rgb[132], only)));
+        List<int> later = Protocol.Blocks(all, new Rgb[132], null, 66);
+        Check.Equal(66, later[0], "first block"); Check.Equal(7, later.Count, string.Join(" ", later));
     }
 
     public static void EverythingIsSentWithoutAPreviousFrame()

@@ -48,6 +48,65 @@ public static class SoundTests
         for (int i = 0; i < 50; i++) after = a.Read(0.04).Bands.Max();
         Check.True(during > 0.8 && after < 0.01, during + " then " + after);
     }
+    public static void AskingMoreOftenThanSoundArrivesDoesNotMakeTheBarsDip()
+    {
+        SoundAnalyzer a = new SoundAnalyzer();
+        double lowest = 1;
+        int n = 0;
+        for (int i = 0; i < 400; i++)
+        {
+            if (i % 3 == 0) // a packet every 30 ms, a picture every 10
+            {
+                float[] block = new float[Rate * 3 / 100];
+                for (int j = 0; j < block.Length; j++, n++) block[j] = (float)(0.5 * Math.Sin(2 * Math.PI * 1000 * n / Rate));
+                a.Add(block, block.Length, Rate);
+            }
+            SoundLevels l = a.Read(0.01);
+            if (i > 50) { lowest = Math.Min(lowest, l.Bands.Max()); Check.True(l.Playing, "still playing"); }
+        }
+        Check.True(lowest > 0.95, "lowest " + lowest);
+    }
+    public static void OneInvalidSampleDoesNotDarkenTheBars()
+    {
+        foreach (float bad in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.MaxValue })
+        {
+            SoundAnalyzer a = new SoundAnalyzer();
+            Play(a, 1000, 0.5, 0.2);
+            a.Add(new[] { bad }, 1, Rate); a.Read(0.04);
+            SoundLevels l = Play(a, 1000, 0.5, 5);
+            Check.True(l.Bands.All(b => b >= 0 && b <= 1) && l.Bands.Max() > 0.8, bad + ": " + l.Bands.Max());
+        }
+    }
+    /// Height of every bar for a chord of low, middle and high notes.
+    static double[] Chord(int rate)
+    {
+        SoundAnalyzer a = new SoundAnalyzer();
+        SoundLevels l = null;
+        int n = 0;
+        for (int i = 0; i < 25; i++)
+        {
+            float[] block = new float[rate / 25];
+            for (int j = 0; j < block.Length; j++, n++) foreach (double hz in new double[] { 50, 1000, 8000 }) block[j] += (float)(0.2 * Math.Sin(2 * Math.PI * hz * n / rate));
+            a.Add(block, block.Length, rate);
+            l = a.Read(0.04);
+        }
+        return l.Bands;
+    }
+    public static void HighSampleRatesHearTheSameAsNormalOnes()
+    {
+        foreach (int rate in new[] { 88200, 96000, 176400, 192000, 384000 })
+        {
+            SoundAnalyzer a;
+            double[] here = Chord(rate), usual = Chord(rate % 44100 == 0 ? 44100 : 48000);
+            for (int b = 0; b < usual.Length; b++) Check.True(Math.Abs(here[b] - usual[b]) < 0.2, rate + " Hz, bar " + b + ": " + here[b].ToString("0.00") + " instead of " + usual[b].ToString("0.00"));
+            // A click 30 ms before the picture is drawn must still be seen.
+            a = new SoundAnalyzer();
+            float[] click = new float[rate / 25];
+            for (int j = 0; j < rate / 200; j++) click[rate / 200 + j] = (float)(0.5 * Math.Sin(2 * Math.PI * 1000 * j / rate));
+            a.Add(click, click.Length, rate);
+            Check.True(a.Read(0.04).Bands.Max() > 0.3, rate + " Hz: a click was missed");
+        }
+    }
 }
 
 public static class MoreEffectTests

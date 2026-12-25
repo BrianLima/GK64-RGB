@@ -12,7 +12,7 @@ namespace Gk64Rgb
     /// Not through Windows' older joystick interface (winmm): it can bring down the whole app when a controller is unplugged.
     public sealed class ControllerReader : IDisposable
     {
-        const int PollMs = 5, ScanMs = 2000, Slots = 4;
+        const int PollMs = 5, ScanMs = 2000, SoonMs = 300, Slots = 4;
         readonly object gate = new object();
         readonly PressMemory presses = new PressMemory();
         readonly Thread thread;
@@ -20,7 +20,7 @@ namespace Gk64Rgb
         volatile ControllerState current;
         volatile ControllerState[] all = new ControllerState[0];
 
-        sealed class Pad { public ControllerState State; public int Slot; public HidPad Hid; public bool Active; public readonly Dictionary<string, Rest> Rests = new Dictionary<string, Rest>(); }
+        sealed class Pad : PadUse { public ControllerState State; public int Slot; public HidPad Hid; public XState Last; public readonly Dictionary<string, Rest> Rests = new Dictionary<string, Rest>(); }
         sealed class Rest { public double Lowest; }
 
         public ControllerReader()
@@ -41,35 +41,41 @@ namespace Gk64Rgb
             lock (gate) return presses.Take();
         }
 
+        /// Goes up with every new press on the controller in use, so others can tell cheaply whether there is one.
+        public int Presses { get { return pressCount; } }
+        volatile int pressCount;
+
         public void Dispose() { stopping = true; thread.Join(1000); }
 
         void Loop()
         {
             List<Pad> pads = new List<Pad>();
             Pad used = null;
+            HashSet<int> unlisted = new HashSet<int>();
             int nextScan = Environment.TickCount;
-            while (!stopping)
+            using (Pause pause = new Pause()) while (!stopping)
             {
                 // Asking for controllers that are not there is slow, so that is done only now and then.
-                if (Environment.TickCount - nextScan >= 0) { Scan(pads); nextScan = Environment.TickCount + ScanMs; }
+                if (Environment.TickCount - nextScan >= 0) { nextScan = Environment.TickCount + (Scan(pads, unlisted) ? SoonMs : ScanMs); }
                 pads.RemoveAll(p => !(p.Hid == null ? ReadXInput(p) : ReadHid(p)));
-                Pad pressed = pads.FirstOrDefault(p => p.Active);
-                if (pressed != null && (used == null || !used.Active)) used = pressed;
-                if (used == null || !pads.Contains(used)) used = pads.FirstOrDefault();
+                used = (Pad)PadUse.Choose(pads, used, Environment.TickCount);
                 lock (gate)
                 {
                     if (used == null || current == null || current.Id != used.State.Id) presses.Clear();
                     if (used != null) presses.Add(used.State.Inputs);
                     current = used == null ? null : used.State;
                 }
+                if (used != null && used.Rose) pressCount++;
                 all = pads.Select(p => p.State).ToArray();
-                Thread.Sleep(pads.Count > 0 ? PollMs : 100);
+                pause.Wait(pads.Count > 0 ? PollMs : 100);
             }
             foreach (Pad p in pads) if (p.Hid != null) p.Hid.Dispose();
         }
 
-        static void Scan(List<Pad> pads)
+        /// True when it should be repeated soon, because Windows has not listed a controller yet that XInput already knows.
+        static bool Scan(List<Pad> pads, HashSet<int> unlisted)
         {
+            bool soon = false;
             List<HidPad.Found> found = HidPad.Find();
             for (int i = 0; i < Slots; i++)
             {
@@ -79,9 +85,9 @@ namespace Gk64Rgb
                 int vendor = 0, product = 0;
                 try { if (XInputGetCapabilitiesEx(1, i, 0, caps) == 0) { vendor = BitConverter.ToUInt16(caps, 20); product = BitConverter.ToUInt16(caps, 22); } }
                 catch (EntryPointNotFoundException) { XInputGetCapabilities(i, 0, caps); }
-                string prefix = "VID_" + vendor.ToString("X4") + "&PID_";
-                // Some report no product number here, though Windows lists one.
-                string id = product != 0 ? prefix + product.ToString("X4") : found.Where(x => x.XboxStyle && x.Id.StartsWith(prefix)).Select(x => x.Id).FirstOrDefault() ?? "XINPUT_" + caps[1];
+                string id = ControllerNames.IdFor(vendor, product, caps[1], found.Where(x => x.XboxStyle).Select(x => x.Id), pads.Where(p => p.Hid == null).Select(p => p.State.Id), unlisted.Contains(i));
+                if (id == null) { unlisted.Add(i); soon = true; continue; }
+                unlisted.Remove(i);
                 ControllerKind kind = caps[1] == 6 || caps[1] == 7 || caps[1] == 11 ? ControllerKind.Guitar : caps[1] == 8 ? ControllerKind.Drums : ControllerKind.Gamepad;
                 string name = kind == ControllerKind.Guitar ? "Guitar" : kind == ControllerKind.Drums ? "Drum kit" : "Xbox controller";
                 pads.Add(new Pad { Slot = i, State = new ControllerState { Id = id, Name = name, Kind = kind } });
@@ -91,6 +97,7 @@ namespace Gk64Rgb
                 HidPad hid = HidPad.Open(f.Path);
                 if (hid != null) pads.Add(new Pad { Hid = hid, State = new ControllerState { Id = f.Id, Name = OemName(f.Id) ?? "Game controller", Kind = ControllerKind.Other } });
             }
+            return soon;
         }
 
         static readonly string[] XButtons = { "Up", "Down", "Left", "Right", "Start", "Back", "LS", "RS", "LB", "RB", null, null, "A", "B", "X", "Y" };
@@ -99,6 +106,8 @@ namespace Gk64Rgb
         {
             XState s;
             if (XInputGetState(p.Slot, out s) != 0) return false;
+            if (p.State.Inputs.Count > 0 && s.SameAs(p.Last)) { p.Unchanged(); return true; }
+            p.Last = s;
             Dictionary<string, double> d = new Dictionary<string, double>();
             for (int i = 0; i < 16; i++) if (XButtons[i] != null) d[XButtons[i]] = (s.Buttons >> i) & 1;
             if (p.State.Kind == ControllerKind.Guitar)
@@ -118,14 +127,14 @@ namespace Gk64Rgb
         static bool ReadHid(Pad p)
         {
             Dictionary<string, double> d = p.Hid.Inputs;
-            if (d != null) { Update(p, d); return true; }
+            if (d != null) { if (d == p.State.Inputs) p.Unchanged(); else Update(p, d); return true; }
             p.Hid.Dispose();
             return false;
         }
 
         static void Update(Pad p, Dictionary<string, double> inputs)
         {
-            p.Active = inputs.Any(i => i.Value > 0.5 && i.Key != "Tilt"); // a guitar standing upright is not being played
+            p.Update(inputs, Environment.TickCount);
             p.State = new ControllerState { Id = p.State.Id, Name = p.State.Name, Kind = p.State.Kind, Inputs = inputs };
         }
 
@@ -152,7 +161,8 @@ namespace Gk64Rgb
             return null;
         }
 
-        [StructLayout(LayoutKind.Sequential)] struct XState { public uint Packet; public ushort Buttons; public byte LeftTrigger, RightTrigger; public short LeftX, LeftY, RightX, RightY; }
+        [StructLayout(LayoutKind.Sequential)] struct XState { public uint Packet; public ushort Buttons; public byte LeftTrigger, RightTrigger; public short LeftX, LeftY, RightX, RightY;
+            public bool SameAs(XState o) { return Buttons == o.Buttons && LeftTrigger == o.LeftTrigger && RightTrigger == o.RightTrigger && LeftX == o.LeftX && LeftY == o.LeftY && RightX == o.RightX && RightY == o.RightY; } }
         [DllImport("xinput1_4.dll")] static extern int XInputGetState(int slot, out XState state);
         [DllImport("xinput1_4.dll")] static extern int XInputGetCapabilities(int slot, int flags, byte[] caps);
         [DllImport("xinput1_4.dll", EntryPoint = "#108")] static extern int XInputGetCapabilitiesEx(int one, int slot, int flags, byte[] caps);

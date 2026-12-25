@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Gk64Rgb
 {
     /// Thin wrapper over the Windows HID API: find the control interface, open it, exchange reports.
-    public sealed class HidPort : IDisposable
+    public sealed class HidPort : IPort
     {
         readonly SafeFileHandle handle;
         readonly FileStream stream;
