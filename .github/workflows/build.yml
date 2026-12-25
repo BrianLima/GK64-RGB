@@ -1,0 +1,59 @@
+name: Build
+
+# Every push is tested and built. Pushing a version tag such as v1.0.0 also drafts a release with the finished app.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the tests
+        shell: powershell
+        run: .\build.ps1 -Test
+
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the app
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\build.ps1
+          Compress-Archive -Path bin\GK64-RGB.exe, README.md, LICENSE -DestinationPath GK64-RGB.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GK64-RGB
+          path: GK64-RGB.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: GK64-RGB
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Unzip and run `GK64-RGB.exe`. There is nothing to install. Needs Windows 10 or 11 and a GK64 keyboard (USB `1EA7:0907`).
+
+          The app is not signed, so Windows may warn you the first time. Choose *More info*, then *Run anyway*.
+          NOTES
+          gh release create "$TAG" GK64-RGB.zip --draft --verify-tag --title "GK64 RGB $TAG" --notes-file notes.md

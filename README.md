@@ -2,7 +2,7 @@
 
 A small Windows desktop app for the lighting on a GK64 RGB keyboard (USB `1EA7:0907`, model 655491084).
 
-Run `.\build.ps1` in PowerShell, then `bin\GK64-RGB.exe`. There is nothing to install: the build uses only what comes with Windows 10 or 11.
+Download the zip from [Releases](https://github.com/BrianLima/GK64-RGB/releases), unzip it and run `GK64-RGB.exe`. There is nothing to install. Windows may warn you the first time because the app is not signed.
 
 This is an unofficial project, not connected to the keyboard's maker. It has been tested on one GK64 with firmware 1.10; other models are not supported.
 
@@ -25,11 +25,13 @@ Settings are in `%AppData%\GK64-RGB\settings.json`.
 
 ## Building
 
-`.\build.ps1` uses the C# compiler included with Windows (so the code is C# 5).
+`.\build.ps1` builds `bin\GK64-RGB.exe` with the C# compiler included with Windows (so the code is C# 5).
 
 - `.\build.ps1 -Test` runs the tests.
 - `.\build.ps1 -Probe` builds `bin\Probe.exe`; `Probe.exe live` checks a connected keyboard. `Probe.exe mic [seconds]` tries the microphone and other built-in effects. `Probe.exe save <layer> <effect> [color]` permanently replaces a layer.
 - `.\build.ps1 -Shot` builds `bin\Shot.exe <folder>`, which saves pictures of the window.
+
+GitHub Actions tests and builds every push. Pushing a version tag (`git tag v1.0.0`, then `git push origin v1.0.0`) also drafts a release with the zip, ready to publish.
 
 Protocol details were learned from [pixeltris/GK6X](https://github.com/pixeltris/GK6X), OpenRGB's Skyloong controller, and the firmware notes in [wgwoods/gk64-python](https://github.com/wgwoods/gk64-python).
 
