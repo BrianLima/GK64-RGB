@@ -78,6 +78,13 @@ static class Shot
             w.SetUpButtons("old"); watch.Invoke(w, null); w.DrawFrame(); Save(w, Path.Combine(folder, "pads-offline.png"), 1);
             w.ShowPage(null); w.Width = w.MinWidth; w.Height = w.MinHeight; w.UpdateLayout(); watch.Invoke(w, null); w.DrawFrame(); Save(w, Path.Combine(folder, "pads-main.png"), 1);
             w.SetUpButtons(); watch.Invoke(w, null); w.DrawFrame(); Save(w, Path.Combine(folder, "pads-min.png"), 1);
+            w.ShowPage(null);
+            System.Windows.Controls.ComboBox behind = (System.Windows.Controls.ComboBox)((FrameworkElement)w.Content).FindName("BehindChoices");
+            foreach (EffectKind k in new[] { EffectKind.Rainbow, EffectKind.Twinkle, EffectKind.PerKey })
+            {
+                foreach (System.Windows.Controls.ComboBoxItem i in behind.Items) if ((EffectKind?)i.Tag == k) behind.SelectedItem = i;
+                watch.Invoke(w, null); w.DrawFrame(); Save(w, Path.Combine(folder, "behind-" + k + ".png"), 1);
+            }
             s.Controllers.Remove("old");
             Random r = new Random(1);
             ControllerState[] all = { null, xbox, guitar, other, null };

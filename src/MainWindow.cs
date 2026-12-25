@@ -172,7 +172,7 @@ namespace Gk64Rgb
                 palettes.Add(choice, b);
             }
             FillCombo("QuietChoices", "Nothing", QuietFallback.Choices, v => settings.Current.QuietNow = v);
-            FillCombo("BehindChoices", "Nothing", ControllerLayer.Choices, v => settings.Current.BehindButtons = v);
+            FillCombo("BehindChoices", "Nothing", ControllerLayer.Choices, v => { settings.Current.BehindButtons = v; Find<RadioButton>(v == null ? "TabControllers" : "TabBehind").IsChecked = true; });
             FillCombo("ColourChoices", "Own colors", ColourLayer.Choices, v => settings.Current.ColoursNow = v);
             string[] thirds = { "Low", "Mid", "High" };
             for (int i = 0; i < 3; i++)
@@ -219,6 +219,9 @@ namespace Gk64Rgb
                 });
             };
 
+            foreach (string tab in new[] { "TabControllers", "TabBehind" }) Find<RadioButton>(tab).Checked += delegate { if (!syncing) SyncControls(); };
+            Slider behindSpeed = Find<Slider>("BehindSpeed");
+            behindSpeed.ValueChanged += delegate { if (!syncing && settings.Current.BehindButtons != null) { settings.Current.SetSpeedOf(settings.Current.BehindButtons.Value, (int)Math.Round(behindSpeed.Value)); Changed(); ShowValues(); } };
             Find<RadioButton>("TargetMain").Checked += delegate { if (!syncing) SyncColour(); };
             Find<RadioButton>("TargetBack").Checked += delegate { if (!syncing) SyncColour(); };
             DragArea(Find<Grid>("Square"), (x, y) => { sat = x; val = 1 - y; PickedColour(); });
@@ -322,7 +325,10 @@ namespace Gk64Rgb
         static double Clamp01(double x) { return Math.Max(0, Math.Min(1, x)); }
 
         /// The effect whose colors the color card edits.
-        EffectKind ColourSource { get { return settings.Current.ColoursNow ?? settings.Current.Effect; } }
+        /// Whether the color card shows the colors of the effect behind the controller's buttons, instead of the controllers.
+        bool ShowsBehind { get { return settings.Current.Effect == EffectKind.Controller && settings.Current.BehindButtons != null && !Editing && Find<RadioButton>("TabBehind").IsChecked == true; } }
+
+        EffectKind ColourSource { get { return ShowsBehind ? settings.Current.BehindButtons.Value : settings.Current.ColoursNow ?? settings.Current.Effect; } }
 
         bool EditingSecond { get { return Effects.SecondColour(ColourSource) != null && Find<RadioButton>("TargetBack").IsChecked == true; } }
 
@@ -370,6 +376,7 @@ namespace Gk64Rgb
         {
             Find<TextBlock>("SpeedValue").Text = Averaging ? settings.Current.AverageSeconds + " s" : settings.Current.Effect == EffectKind.Controller ? settings.Current.Speed + "%" : KeyboardMic ? (settings.Current.MicSensitivity + 1).ToString() : settings.Current.Speed.ToString();
             for (int i = 0; i < 3; i++) rangeValues[i].Text = settings.Current.BarSensitivity(i).ToString();
+            if (settings.Current.BehindButtons != null) Find<TextBlock>("BehindSpeedValue").Text = settings.Current.SpeedOf(settings.Current.BehindButtons.Value).ToString();
             Find<TextBlock>("BrightnessValue").Text = settings.Current.Brightness + "%";
         }
 
@@ -394,10 +401,16 @@ namespace Gk64Rgb
             ShowIf("RangePanel", ByRange);
             Find<ColumnDefinition>("SecondColumn").Width = new GridLength(ByRange ? 2.1 : 1, GridUnitType.Star);
             for (int i = 0; i < 3; i++) ranges[i].Value = p.BarSensitivity(i);
-            ShowIf("BehindPanel", p.Effect == EffectKind.Controller); ShowIf("ControllerPanel", p.Effect == EffectKind.Controller);
+            bool behind = p.Effect == EffectKind.Controller && p.BehindButtons != null, behindMoves = behind && Effects.UsesSpeed(p.BehindButtons.Value);
+            ShowIf("BehindSpeedPanel", behindMoves);
+            Find<ColumnDefinition>("ThirdGap").Width = new GridLength(behindMoves ? 20 : 0);
+            Find<ColumnDefinition>("ThirdColumn").Width = new GridLength(behindMoves ? 1 : 0, GridUnitType.Star);
+            if (behind) Find<Slider>("BehindSpeed").Value = p.SpeedOf(p.BehindButtons.Value);
+            ShowIf("SideTabs", behind && !Editing); ShowIf("ControllersHeading", !behind); ShowIf("PaletteHeading", !behind);
+            ShowIf("BehindPanel", p.Effect == EffectKind.Controller);
             SyncCombo("BehindChoices", p.BehindButtons);
             Find<TextBlock>("SpeedLabel").Text = secondLabel;
-            ShowIf("DirectionPanel", p.Effect == EffectKind.Rainbow);
+            ShowIf("DirectionPanel", p.Effect == EffectKind.Rainbow || behind && p.BehindButtons == EffectKind.Rainbow);
             ShowIf("SourcePanel", Effects.UsesSound(p.Effect));
             ShowIf("QuietPanel", Effects.UsesSound(p.Effect));
             ShowIf("AutoPanel", Effects.UsesSound(p.Effect));
@@ -412,14 +425,15 @@ namespace Gk64Rgb
             System.Windows.Automation.AutomationProperties.SetHelpText(toKeyboard, whyNot ?? "");
             ShowIf("PaintPanel", p.Effect == EffectKind.PerKey);
             ShowIf("PaintHint", p.Effect == EffectKind.PerKey);
-            bool painted = p.ColoursNow == EffectKind.PerKey, pick = Effects.UsesColour(ColourSource) && !painted;
+            bool painted = p.ColoursNow == EffectKind.PerKey || ShowsBehind && ColourSource == EffectKind.PerKey, pick = Effects.UsesColour(ColourSource) && !painted;
             ShowIf("ColourPanel", pick);
             ShowIf("NoColour", !pick && ColourSource != EffectKind.Rainbow);
             Find<TextBlock>("NoColour").Text = painted ? "This uses the keys you painted. To change them, select the Per-key effect."
                 : KeyboardMic ? "The keyboard listens with its own microphone, under the space bar, and lights itself: the louder the sound, the further the light reaches. The colors are fixed, and the picture shows only those.\n\nIt also works without this app: on the Standard layer, press Fn + \\ until it appears."
                 : Effects.BuiltIn(p.Effect) != 0 ? "The keyboard draws this effect by itself, so the app can only set its brightness, and the picture above stays dark.\n\nIt also works without this app: on the Standard layer, press Fn + \\ until it appears." : Mode.EffectNames[(int)ColourSource] + " uses its own colors, so there is nothing to pick.";
-            ShowIf("ControllersPanel", p.Effect == EffectKind.Controller);
-            if (p.Effect == EffectKind.Controller) ShowIf("NoColour", false);
+            bool controllers = p.Effect == EffectKind.Controller && !ShowsBehind;
+            ShowIf("ControllersPanel", controllers);
+            if (controllers) ShowIf("NoColour", false);
             string secondColour = Effects.SecondColour(ColourSource);
             ShowIf("TargetPanel", secondColour != null);
             Find<RadioButton>("TargetMain").Content = ColourSource == EffectKind.SoundBars ? "Base" : "Main";
@@ -499,7 +513,6 @@ namespace Gk64Rgb
 
         void BuildButtons()
         {
-            Find<Button>("OpenButtons").Click += delegate { SetUpButtons(); };
             Find<Button>("AddButton").Click += delegate
             {
                 ControllerState s = Selected;
@@ -588,7 +601,6 @@ namespace Gk64Rgb
             syncing = was;
             Find<TextBlock>("ChoiceStatus").Text = at < 0 ? "No controller" : all[at].Status;
             Find<Ellipse>("ChoiceDot").Fill = StatusBrush(at < 0 ? new ControllerEntry() : all[at]);
-            Find<Button>("OpenButtons").IsEnabled = all.Count > 0;
         }
 
         void ButtonsChanged() { engine.SetControllers(settings.Controllers); QueueSave(); }
@@ -665,7 +677,6 @@ namespace Gk64Rgb
             if (now != shownControllers)
             {
                 shownControllers = now;
-                Find<TextBlock>("ControllerName").Text = used == null ? "No controller connected" : used.Name + " in use";
                 if (capturing != null && Selected == null) capturing = null;
                 SyncControllers();
                 SyncButtons();

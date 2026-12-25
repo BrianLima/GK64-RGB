@@ -65,6 +65,23 @@ public static class ControllerTests
         return string.Join("|", ControllerEntry.List(connected, used, saved).Select(e => e.Name + ": " + e.Status));
     }
 
+    public static void TheEffectBehindTheButtonsHasItsOwnSpeed()
+    {
+        Profile p = Make(EffectKind.Wave); p.Speed = 80;
+        Check.Equal("35 80", p.SpeedOf(EffectKind.Wave) + " " + p.SpeedOf(EffectKind.Controller), "not set yet");
+        Profile copy = p.Clone();
+        p.SetSpeedOf(EffectKind.Wave, 70);
+        Profile second = p.Clone();
+        p.SetSpeedOf(EffectKind.Wave, 90);
+        Check.Equal("90 80 100", p.SpeedOf(EffectKind.Wave) + " " + p.Speed + " " + p.Brightness);
+        Check.Equal(90, p.Showing(EffectKind.Wave).Speed, "what is drawn");
+        Check.Equal("35 70", copy.SpeedOf(EffectKind.Wave) + " " + second.SpeedOf(EffectKind.Wave), "copies keep theirs");
+        p.SwitchEffect(EffectKind.Wave);
+        Check.Equal("90 100", p.Speed + " " + p.Brightness, "same as selecting the effect");
+        p.SetSpeedOf(EffectKind.Wave, 500);
+        Check.Equal(100, p.Speed, "current effect, within range");
+    }
+
     public static void ReleasedButtonsFadeOutQuickly()
     {
         ControllerMap m = Map(new ButtonLight { Input = "A", Keys = { "Q" }, Color = "#00FF00" });

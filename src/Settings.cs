@@ -98,13 +98,26 @@ namespace Gk64Rgb
         {
             Levels[((int)Effect).ToString()] = new Levels { Speed = Speed, Brightness = Brightness, AutoSensitivity = AutoSensitivity, AverageSeconds = AverageSeconds };
             Effect = effect;
-            Levels own;
-            if (!Levels.TryGetValue(((int)effect).ToString(), out own))
-            {
-                Profile fresh = new Profile();
-                own = new Levels { Speed = effect == EffectKind.KeyboardMic ? 60 : fresh.Speed, Brightness = fresh.Brightness };
-            }
+            Levels own = Stored(effect);
             Speed = own.Speed; Brightness = own.Brightness; AutoSensitivity = own.AutoSensitivity; AverageSeconds = own.AverageSeconds;
+        }
+
+        /// Speed of any effect in this profile, selected or not.
+        public int SpeedOf(EffectKind effect) { return effect == Effect ? Speed : Stored(effect).Speed; }
+        public void SetSpeedOf(EffectKind effect, int value)
+        {
+            if (effect == Effect) { Speed = ClampSpeed(value); return; }
+            Levels old = Stored(effect); // replaced, not changed: copies of this profile share it
+            Levels[((int)effect).ToString()] = new Levels { Speed = ClampSpeed(value), Brightness = old.Brightness, AutoSensitivity = old.AutoSensitivity, AverageSeconds = old.AverageSeconds };
+        }
+
+        /// Slider values put away for an effect, or the ones it starts with.
+        Levels Stored(EffectKind effect)
+        {
+            Levels own;
+            if (Levels.TryGetValue(((int)effect).ToString(), out own)) return own;
+            Profile fresh = new Profile();
+            return new Levels { Speed = effect == EffectKind.KeyboardMic ? 60 : fresh.Speed, Brightness = fresh.Brightness };
         }
 
         /// A copy that looks as if another effect were selected in this profile, but at the current effect's brightness.
