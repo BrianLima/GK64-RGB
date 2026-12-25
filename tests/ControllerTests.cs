@@ -39,16 +39,41 @@ public static class ControllerTests
     {
         Rgb c = new ControllerLayer().Apply(Make(), Map(new ButtonLight { Input = "RT", Keys = { "Q" }, Color = "#FF0000" }), Press("RT", 0.5), 0.01)[Layout.ById("Q").Led];
         Check.True(Math.Abs(c.R - 128) < 3, "red " + c.R);
-        ControllerMap m = Map(new ButtonLight { Input = "RT", Keys = { "Q" }, Action = ButtonAction.Brightness, Pressed = 100, Released = 0 });
+        ControllerMap m = Map(new ButtonLight { Input = "RT", Keys = { "Q" }, Action = ButtonAction.Brightness, TransitionMs = 0, Pressed = 100, Released = 0 });
         c = new ControllerLayer().Apply(Make(EffectKind.Solid), m, Press("RT", 0.5), 0.01)[Layout.ById("Q").Led];
         Check.True(Math.Abs(c.R - 128) < 3, "brightness " + c.R);
     }
 
     public static void BrightnessButtonsScaleWhatIsBehind()
     {
-        ControllerMap m = Map(new ButtonLight { Input = "Up", Keys = { "Q" }, Action = ButtonAction.Brightness, Pressed = 100, Released = 20 });
+        ControllerMap m = Map(new ButtonLight { Input = "Up", Keys = { "Q" }, Action = ButtonAction.Brightness, TransitionMs = 0, Pressed = 100, Released = 20 });
         Check.Equal("#333333 #FFFFFF", At(new ControllerLayer().Apply(Make(EffectKind.Solid), m, Press(), 0.01), "Q") + " " + At(new ControllerLayer().Apply(Make(EffectKind.Solid), m, Press(), 0.01), "W"));
         Check.Equal("#FFFFFF", At(new ControllerLayer().Apply(Make(EffectKind.Solid), m, Press("Up", 1), 0.01), "Q"));
+    }
+
+    static int Q(ControllerLayer l, ControllerMap m, double seconds, params object[] press) { return l.Apply(Make(EffectKind.Solid), m, Press(press), seconds)[Layout.ById("Q").Led].R; }
+
+    public static void BrightnessMovesAtTheChosenSpeedBothWays()
+    {
+        ControllerMap m = Map(new ButtonLight { Input = "Strum", Keys = { "Q" }, Action = ButtonAction.Brightness, Pressed = 100, Released = 0, TransitionMs = 1000 });
+        ControllerLayer l = new ControllerLayer();
+        int a = Q(l, m, 0.25, "Strum", 1), b = Q(l, m, 0.75, "Strum", 1), c = Q(l, m, 0.5), d = Q(l, m, 0.6);
+        Check.Equal("64 255 128 0", a + " " + b + " " + c + " " + d);
+    }
+
+    public static void AShortStrumStillReachesFullBrightness()
+    {
+        ControllerMap m = Map(new ButtonLight { Input = "Strum", Keys = { "Q" }, Action = ButtonAction.Brightness, Pressed = 100, Released = 0, TransitionMs = 500 });
+        ControllerLayer l = new ControllerLayer();
+        int first = Q(l, m, 0.05, "Strum", 1), highest = first, last = 0;
+        for (int i = 0; i < 30; i++) { last = Q(l, m, 0.05); highest = Math.Max(highest, last); }
+        Check.True(first < 60 && highest > 250 && last == 0, first + ", " + highest + ", " + last);
+    }
+
+    public static void SeveralBrightnessButtonsDoNotDarkenEachOther()
+    {
+        ButtonLight up = new ButtonLight { Input = "Up", Keys = { "Q" }, Action = ButtonAction.Brightness, TransitionMs = 0, Pressed = 100, Released = 20 }, down = new ButtonLight { Input = "Down", Keys = { "Q" }, Action = ButtonAction.Brightness, TransitionMs = 0, Pressed = 100, Released = 20 };
+        Check.Equal("51 255 255", Q(new ControllerLayer(), Map(up, down), 0.01) + " " + Q(new ControllerLayer(), Map(up, down), 0.01, "Up", 1) + " " + Q(new ControllerLayer(), Map(up, down), 0.01, "Down", 1));
     }
 
     public static void BackgroundHasItsOwnBrightness()
@@ -70,8 +95,9 @@ public static class ControllerTests
     public static void GuitarsStartWithTheirFretsAcrossTheKeyboard()
     {
         ControllerMap m = ControllerMap.For(Guitar);
-        Check.Equal("Green Red Yellow Blue Orange", string.Join(" ", m.Buttons.Select(b => ControllerNames.Of(m.Kind, b.Input))));
-        Check.Equal(Layout.Keys.Count(), m.Buttons.SelectMany(b => b.Keys).Distinct().Count(), "every key has a fret");
+        Check.Equal("Green Red Yellow Blue Orange Strum", string.Join(" ", m.Buttons.Select(b => ControllerNames.Of(m.Kind, b.Input))));
+        Check.Equal(Layout.Keys.Count(), m.Buttons.Take(5).SelectMany(b => b.Keys).Distinct().Count(), "every key has a fret");
+        Check.True(m.Buttons[5].Action == ButtonAction.Brightness && m.Buttons[5].Keys.Count == Layout.Keys.Count() && m.Buttons[5].Pressed < m.Buttons[5].Released, "strumming dips the whole keyboard");
         Check.True(m.Buttons[0].Keys.Contains("Q") && m.Buttons[4].Keys.Contains("Enter"), "left to right");
         Check.Equal("Strum up|Whammy|A|Button 12", ControllerNames.Of(ControllerKind.Guitar, "Up") + "|" + ControllerNames.Of(ControllerKind.Guitar, "Whammy") + "|" + ControllerNames.Of(ControllerKind.Gamepad, "A") + "|" + ControllerNames.Of(ControllerKind.Other, "12"));
         Check.Equal(0, ControllerMap.For(new ControllerState { Kind = ControllerKind.Other }).Buttons.Count, "unknown controllers start empty");
@@ -84,16 +110,16 @@ public static class ControllerTests
         {
             AppSettings s = AppSettings.Load(f);
             s.Controllers[Guitar.Id] = ControllerMap.For(Guitar);
-            s.Controllers[Guitar.Id].Buttons.Add(new ButtonLight { Input = "Whammy", Action = ButtonAction.Brightness, Pressed = 10, Released = 90, Keys = { "Space" } });
+            s.Controllers[Guitar.Id].Buttons.Add(new ButtonLight { Input = "Whammy", Action = ButtonAction.Brightness, Pressed = 10, Released = 90, TransitionMs = 700, Keys = { "Space" } });
             s.Current.BehindButtons = EffectKind.Fire;
             s.Save(f);
             ControllerMap m = AppSettings.Load(f).Controllers[Guitar.Id];
-            Check.True(m.Kind == ControllerKind.Guitar && m.Buttons.Count == 6 && m.Buttons[5].Pressed == 10 && m.Buttons[5].Released == 90 && m.Buttons[5].Keys.Single() == "Space", "comes back");
+            Check.True(m.Kind == ControllerKind.Guitar && m.Buttons.Count == 7 && m.Buttons[6].TransitionMs == 700 && m.Buttons[6].Pressed == 10 && m.Buttons[6].Released == 90 && m.Buttons[6].Keys.Single() == "Space", "comes back");
             Check.Equal(EffectKind.Fire, AppSettings.Load(f).Current.BehindButtons);
-            File.WriteAllText(f, "{\"Profiles\":[{\"BehindButtons\":17,\"BarsLow\":900}],\"Controllers\":{\"x\":{\"Buttons\":[null,{\"Input\":\"A\",\"Color\":\"nope\",\"Pressed\":999,\"Keys\":[\"Q\",\"Zzz\",\"Q\"]},{\"Color\":\"#FFFFFF\"}]},\"y\":null}}");
+            File.WriteAllText(f, "{\"Profiles\":[{\"BehindButtons\":17,\"BarsLow\":900}],\"Controllers\":{\"x\":{\"Buttons\":[null,{\"Input\":\"A\",\"Color\":\"nope\",\"Pressed\":999,\"TransitionMs\":-5,\"Keys\":[\"Q\",\"Zzz\",\"Q\"]},{\"Color\":\"#FFFFFF\"}]},\"y\":null}}");
             s = AppSettings.Load(f);
             ButtonLight b = s.Controllers["x"].Buttons.Single();
-            Check.True(!s.Controllers.ContainsKey("y") && b.Color == "#00B4FF" && b.Pressed == 100 && b.Keys.Single() == "Q", "damage removed");
+            Check.True(!s.Controllers.ContainsKey("y") && b.Color == "#00B4FF" && b.Pressed == 100 && b.TransitionMs == 0 && b.Keys.Single() == "Q", "damage removed");
             Check.True(s.Current.BehindButtons == null && s.Current.BarsLow == 100, "profile repaired");
             File.WriteAllText(f, "{\"Profiles\":[{\"Effect\":1}]}");
             Check.Equal(0, AppSettings.Load(f).Controllers.Count, "older settings");
@@ -104,8 +130,8 @@ public static class ControllerTests
     public static void ACopyDoesNotShareAnything()
     {
         ControllerMap m = ControllerMap.For(Guitar), c = m.Clone();
-        Check.True(c.Buttons.Count == 5, "copied"); c.Buttons[0].Keys.Clear(); c.Buttons[1].Color = "#123456"; c.Buttons.RemoveAt(4);
-        Check.True(m.Buttons.Count == 5 && m.Buttons[0].Keys.Count > 0 && m.Buttons[1].Color != "#123456", "original untouched");
+        Check.True(c.Buttons.Count == 6 && c.Buttons[5].TransitionMs == m.Buttons[5].TransitionMs, "copied"); c.Buttons[0].Keys.Clear(); c.Buttons[1].Color = "#123456"; c.Buttons.RemoveAt(4);
+        Check.True(m.Buttons.Count == 6 && m.Buttons[0].Keys.Count > 0 && m.Buttons[1].Color != "#123456", "original untouched");
     }
 
     public static void LowMiddleAndHighBarsHaveTheirOwnSensitivity()

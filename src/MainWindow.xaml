@@ -143,7 +143,8 @@
       <StackPanel x:Name="ButtonOptions">
         <TextBlock Text="When pressed" Margin="0,4,0,6"/>
         <WrapPanel><RadioButton x:Name="ActionColor" Content="Change color" GroupName="action" Margin="0,0,5,5"/><RadioButton x:Name="ActionBrightness" Content="Change brightness" GroupName="action" Margin="0,0,5,5"/></WrapPanel>
-        <Grid x:Name="HoldPanel" Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <Grid x:Name="HoldPanel" Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <StackPanel Grid.Column="4" ToolTip="How long the brightness takes to move between pressed and released, both ways."><DockPanel><TextBlock x:Name="HoldTimeValue" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/><TextBlock Text="Transition"/></DockPanel><Slider x:Name="HoldTime" Minimum="0" Maximum="2000" AutomationProperties.Name="Transition time"/></StackPanel>
           <StackPanel><DockPanel><TextBlock x:Name="HoldPressedValue" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/><TextBlock Text="Pressed"/></DockPanel><Slider x:Name="HoldPressed" Minimum="0" Maximum="100" AutomationProperties.Name="Brightness when pressed"/></StackPanel>
           <StackPanel Grid.Column="2"><DockPanel><TextBlock x:Name="HoldReleasedValue" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/><TextBlock Text="Released"/></DockPanel><Slider x:Name="HoldReleased" Minimum="0" Maximum="100" AutomationProperties.Name="Brightness when released"/></StackPanel>
         </Grid>

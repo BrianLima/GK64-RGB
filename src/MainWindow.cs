@@ -513,6 +513,8 @@ namespace Gk64Rgb
             Slider pressed = Find<Slider>("HoldPressed"), released = Find<Slider>("HoldReleased");
             pressed.ValueChanged += delegate { if (!syncing) { chosen.Pressed = (int)Math.Round(pressed.Value); ButtonsChanged(); ShowHold(); } };
             released.ValueChanged += delegate { if (!syncing) { chosen.Released = (int)Math.Round(released.Value); ButtonsChanged(); ShowHold(); } };
+            Slider time = Find<Slider>("HoldTime");
+            time.ValueChanged += delegate { if (!syncing) { chosen.TransitionMs = (int)Math.Round(time.Value / 50) * 50; ButtonsChanged(); ShowHold(); } };
             ListBox list = Find<ListBox>("ButtonList");
             list.SelectionChanged += delegate { if (!syncing && list.SelectedIndex >= 0) { chosen = map.Buttons[list.SelectedIndex]; SyncControls(); } };
         }
@@ -569,7 +571,7 @@ namespace Gk64Rgb
             if (chosen != null)
             {
                 Find<RadioButton>("ActionColor").IsChecked = colour; Find<RadioButton>("ActionBrightness").IsChecked = !colour;
-                Find<Slider>("HoldPressed").Value = chosen.Pressed; Find<Slider>("HoldReleased").Value = chosen.Released;
+                Find<Slider>("HoldPressed").Value = chosen.Pressed; Find<Slider>("HoldReleased").Value = chosen.Released; Find<Slider>("HoldTime").Value = chosen.TransitionMs;
                 ShowIf("HoldPanel", !colour);
                 ShowHold();
             }
@@ -581,6 +583,7 @@ namespace Gk64Rgb
         void ShowHold()
         {
             Find<TextBlock>("HoldPressedValue").Text = chosen.Pressed + "%"; Find<TextBlock>("HoldReleasedValue").Text = chosen.Released + "%";
+            Find<TextBlock>("HoldTimeValue").Text = chosen.TransitionMs == 0 ? "None" : (chosen.TransitionMs / 1000.0).ToString("0.0#") + " s";
         }
 
         void ShowButtonColour()
@@ -610,6 +613,7 @@ namespace Gk64Rgb
                 capturing.TryGetValue(i.Key, out before);
                 if (i.Value < before) capturing[i.Key] = i.Value; // released, so it may be pressed again
                 if (i.Value < 0.6 || i.Value - before < 0.5) continue;
+                if (map.Kind == ControllerKind.Guitar && (i.Key == "Up" || i.Key == "Down")) continue; // both come as Strum too
                 capturing = null;
                 chosen = map.Buttons.FirstOrDefault(b => b.Input == i.Key);
                 if (chosen == null) { chosen = new ButtonLight { Input = i.Key, Color = ControllerNames.ColourOf(i.Key) }; map.Buttons.Add(chosen); ButtonsChanged(); }

@@ -107,6 +107,7 @@ namespace Gk64Rgb
             for (int i = 0; i < 16; i++) if (XButtons[i] != null) d[XButtons[i]] = (s.Buttons >> i) & 1;
             if (p.State.Kind == ControllerKind.Guitar)
             {
+                d["Strum"] = Math.Max(d["Up"], d["Down"]);
                 d["Whammy"] = FromRest(p, "Whammy", s.RightX / 32767.0);
                 d["Tilt"] = FromRest(p, "Tilt", s.RightY / 32767.0);
             }

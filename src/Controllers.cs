@@ -26,7 +26,10 @@ namespace Gk64Rgb
         /// Brightness of the keys while pressed and while not, for ButtonAction.Brightness.
         public int Pressed { get; set; }
         public int Released { get; set; }
-        public ButtonLight() { Keys = new List<string>(); Color = "#00B4FF"; Pressed = 100; Released = 25; }
+        /// How long the brightness takes from one to the other, both ways.
+        public int TransitionMs { get; set; }
+        public const int MaxTransitionMs = 2000;
+        public ButtonLight() { Keys = new List<string>(); Color = "#00B4FF"; Pressed = 100; Released = 25; TransitionMs = 150; }
     }
 
     /// The buttons set up for one controller, kept under its id so they come back whenever it is connected.
@@ -39,7 +42,7 @@ namespace Gk64Rgb
 
         public ControllerMap Clone()
         {
-            return new ControllerMap { Name = Name, Kind = Kind, Buttons = Buttons.Select(b => new ButtonLight { Input = b.Input, Keys = b.Keys.ToList(), Action = b.Action, Color = b.Color, Pressed = b.Pressed, Released = b.Released }).ToList() };
+            return new ControllerMap { Name = Name, Kind = Kind, Buttons = Buttons.Select(b => new ButtonLight { Input = b.Input, Keys = b.Keys.ToList(), Action = b.Action, Color = b.Color, Pressed = b.Pressed, Released = b.Released, TransitionMs = b.TransitionMs }).ToList() };
         }
 
         /// What a controller starts with: its colored buttons side by side across the keyboard, or nothing if its buttons are unknown.
@@ -49,6 +52,7 @@ namespace Gk64Rgb
             string[] inputs = s.Kind == ControllerKind.Guitar ? new[] { "A", "B", "Y", "X", "LB" } : s.Kind == ControllerKind.Drums ? new[] { "B", "Y", "X", "RB", "A" } : s.Kind == ControllerKind.Gamepad ? new[] { "X", "A", "Y", "B" } : new string[0];
             for (int i = 0; i < inputs.Length; i++)
                 m.Buttons.Add(new ButtonLight { Input = inputs[i], Color = ControllerNames.ColourOf(inputs[i]), Keys = Layout.Keys.Where(k => (int)(k.CentreX / Layout.Width * inputs.Length) == i).Select(k => k.Id).ToList() });
+            if (s.Kind == ControllerKind.Guitar) m.Buttons.Add(new ButtonLight { Input = "Strum", Action = ButtonAction.Brightness, Pressed = 25, Released = 100, Keys = Layout.Keys.Select(k => k.Id).ToList() });
             return m;
         }
 
@@ -64,6 +68,7 @@ namespace Gk64Rgb
                 if (!Enum.IsDefined(typeof(ButtonAction), b.Action)) b.Action = ButtonAction.Color;
                 if (!Colour.TryParse(b.Color, out c)) b.Color = fresh.Color;
                 b.Pressed = Math.Max(0, Math.Min(100, b.Pressed)); b.Released = Math.Max(0, Math.Min(100, b.Released));
+                b.TransitionMs = Math.Max(0, Math.Min(ButtonLight.MaxTransitionMs, b.TransitionMs));
                 b.Keys = (b.Keys ?? fresh.Keys).Where(k => k != null && Layout.ById(k) != null).Distinct().ToList();
             }
         }
@@ -96,6 +101,9 @@ namespace Gk64Rgb
         const double FadeSeconds = 0.12; // short enough for fast notes, long enough to see a brief tap
         static readonly Press[] None = new Press[0];
         readonly Dictionary<string, double> levels = new Dictionary<string, double>();
+        /// Brightness buttons: how far each has moved towards pressed, and how far it still has to go before it may return.
+        sealed class Slide { public double Level, Goal; }
+        readonly Dictionary<string, Slide> slides = new Dictionary<string, Slide>();
         double phase;
         /// Place of each key in its row, shifted by one from row to row.
         static readonly Dictionary<Key, int> Turns = Layout.Keys.GroupBy(k => k.Y).SelectMany(row => row.OrderBy(k => k.X).Select((k, i) => new { Key = k, Turn = i + (int)(row.Key / 56) })).ToDictionary(x => x.Key, x => x.Turn);
@@ -121,7 +129,16 @@ namespace Gk64Rgb
                 double now, before;
                 if (inputs == null || !inputs.TryGetValue(b.Input, out now)) now = 0;
                 levels.TryGetValue(b.Input, out before);
-                levels[b.Input] = Math.Max(now, before - elapsed / FadeSeconds);
+                if (b.Action == ButtonAction.Color) levels[b.Input] = Math.Max(now, before - elapsed / FadeSeconds);
+                else
+                {
+                    Slide s;
+                    if (!slides.TryGetValue(b.Input, out s)) slides[b.Input] = s = new Slide();
+                    // A tap shorter than the transition still goes all the way before it returns.
+                    s.Goal = s.Level >= s.Goal ? now : Math.Max(s.Goal, now);
+                    double step = b.TransitionMs <= 0 ? 1 : elapsed * 1000 / b.TransitionMs;
+                    s.Level += Math.Max(-step, Math.Min(step, s.Goal - s.Level));
+                }
             }
             List<ButtonLight> lit = map.Buttons.Where(b => b.Action == ButtonAction.Color && levels[b.Input] > 0).ToList();
             List<ButtonLight> dimmers = map.Buttons.Where(b => b.Action == ButtonAction.Brightness).ToList();
@@ -134,8 +151,11 @@ namespace Gk64Rgb
                     ButtonLight b = mine[Turns[k] % mine.Count];
                     frame[k.Led] = Colour.Mix(frame[k.Led], Colour.Mix(black, Colour.Parse(b.Color), p.Brightness / 100.0), levels[b.Input]);
                 }
+                // Of several brightness buttons on a key the one pressed furthest decides, so resting ones do not darken it.
+                ButtonLight dimmer = null;
                 foreach (ButtonLight b in dimmers)
-                    if (b.Keys.Contains(k.Id)) frame[k.Led] = Colour.Mix(black, frame[k.Led], (b.Released + (b.Pressed - b.Released) * levels[b.Input]) / 100.0);
+                    if (b.Keys.Contains(k.Id) && (dimmer == null || slides[b.Input].Level > slides[dimmer.Input].Level)) dimmer = b;
+                if (dimmer != null) frame[k.Led] = Colour.Mix(black, frame[k.Led], (dimmer.Released + (dimmer.Pressed - dimmer.Released) * slides[dimmer.Input].Level) / 100.0);
             }
             return frame;
         }
