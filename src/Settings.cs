@@ -44,7 +44,7 @@ namespace Gk64Rgb
         public int? BarsMid { get; set; }
         public int? BarsHigh { get; set; }
         /// Third 0, 1 or 2 of the bars.
-        public int BarSensitivity(int third) { return (third == 0 ? BarsLow : third == 1 ? BarsMid : BarsHigh) ?? Speed; }
+        public int BarSensitivity(int third) { return (third == 0 ? BarsLow : third == 1 ? BarsMid : BarsHigh) ?? SpeedOf(EffectKind.SoundBars); }
         public void SetBarSensitivity(int third, int value) { value = ClampSpeed(value); if (third == 0) BarsLow = value; else if (third == 1) BarsMid = value; else BarsHigh = value; }
         /// Effect shown behind the controller's buttons, or null for dark. Speed holds its brightness.
         public EffectKind? BehindButtons { get; set; }
@@ -63,8 +63,8 @@ namespace Gk64Rgb
         [ScriptIgnore]
         public EffectKind? ColoursNow
         {
-            get { return Effect == EffectKind.SoundBars ? BarsColours : Effect == EffectKind.SoundPulse ? PulseColours : null; }
-            set { if (Effect == EffectKind.SoundPulse) PulseColours = value; else BarsColours = value; }
+            get { return ColoursOf(Effect); }
+            set { SetColoursOf(Effect, value); }
         }
         /// What sound bars show while nothing plays, or null for no change.
         public EffectKind? Quiet { get; set; }
@@ -74,8 +74,8 @@ namespace Gk64Rgb
         [ScriptIgnore]
         public EffectKind? QuietNow
         {
-            get { return Effect == EffectKind.SoundPulse ? PulseQuiet : Quiet; }
-            set { if (Effect == EffectKind.SoundPulse) PulseQuiet = value; else Quiet = value; }
+            get { return QuietOf(Effect); }
+            set { SetQuietOf(Effect, value); }
         }
 
         public Profile()
@@ -104,12 +104,31 @@ namespace Gk64Rgb
 
         /// Speed of any effect in this profile, selected or not.
         public int SpeedOf(EffectKind effect) { return effect == Effect ? Speed : Stored(effect).Speed; }
-        public void SetSpeedOf(EffectKind effect, int value)
+        public void SetSpeedOf(EffectKind effect, int value) { ChangeLevels(effect, l => l.Speed = value); }
+
+        /// Slider values of any effect in this profile, selected or not. A copy: change them with ChangeLevels.
+        public Levels LevelsOf(EffectKind effect)
         {
-            if (effect == Effect) { Speed = ClampSpeed(value); return; }
-            Levels old = Stored(effect); // replaced, not changed: copies of this profile share it
-            Levels[((int)effect).ToString()] = new Levels { Speed = ClampSpeed(value), Brightness = old.Brightness, AutoSensitivity = old.AutoSensitivity, AverageSeconds = old.AverageSeconds };
+            if (effect == Effect) return new Levels { Speed = Speed, Brightness = Brightness, AutoSensitivity = AutoSensitivity, AverageSeconds = AverageSeconds };
+            Levels own = Stored(effect);
+            return new Levels { Speed = own.Speed, Brightness = own.Brightness, AutoSensitivity = own.AutoSensitivity, AverageSeconds = own.AverageSeconds };
         }
+
+        public void ChangeLevels(EffectKind effect, Action<Levels> change)
+        {
+            Levels l = LevelsOf(effect); // replaced, not changed: copies of this profile share the stored ones
+            change(l);
+            l.Speed = ClampSpeed(l.Speed); l.Brightness = ClampBrightness(l.Brightness); l.AverageSeconds = ClampAverage(l.AverageSeconds);
+            if (effect == Effect) { Speed = l.Speed; Brightness = l.Brightness; AutoSensitivity = l.AutoSensitivity; AverageSeconds = l.AverageSeconds; }
+            else Levels[((int)effect).ToString()] = l;
+        }
+
+        /// Effect that colors a sound effect, or null for its own colors.
+        public EffectKind? ColoursOf(EffectKind effect) { return effect == EffectKind.SoundBars ? BarsColours : effect == EffectKind.SoundPulse ? PulseColours : null; }
+        public void SetColoursOf(EffectKind effect, EffectKind? value) { if (effect == EffectKind.SoundPulse) PulseColours = value; else BarsColours = value; }
+        /// What a sound effect shows while nothing plays.
+        public EffectKind? QuietOf(EffectKind effect) { return effect == EffectKind.SoundPulse ? PulseQuiet : Quiet; }
+        public void SetQuietOf(EffectKind effect, EffectKind? value) { if (effect == EffectKind.SoundPulse) PulseQuiet = value; else Quiet = value; }
 
         /// Slider values put away for an effect, or the ones it starts with.
         Levels Stored(EffectKind effect)

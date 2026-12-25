@@ -80,7 +80,7 @@ static class Shot
             w.SetUpButtons(); watch.Invoke(w, null); w.DrawFrame(); Save(w, Path.Combine(folder, "pads-min.png"), 1);
             w.ShowPage(null);
             System.Windows.Controls.ComboBox behind = (System.Windows.Controls.ComboBox)((FrameworkElement)w.Content).FindName("BehindChoices");
-            foreach (EffectKind k in new[] { EffectKind.Rainbow, EffectKind.Twinkle, EffectKind.PerKey })
+            foreach (EffectKind k in new[] { EffectKind.Rainbow, EffectKind.Twinkle, EffectKind.PerKey, EffectKind.SoundPulse, EffectKind.SoundBars })
             {
                 foreach (System.Windows.Controls.ComboBoxItem i in behind.Items) if ((EffectKind?)i.Tag == k) behind.SelectedItem = i;
                 watch.Invoke(w, null); w.DrawFrame(); Save(w, Path.Combine(folder, "behind-" + k + ".png"), 1);

@@ -172,23 +172,21 @@ namespace Gk64Rgb
                 palettes.Add(choice, b);
             }
             FillCombo("QuietChoices", "Nothing", QuietFallback.Choices, v => settings.Current.QuietNow = v);
-            FillCombo("BehindChoices", "Nothing", ControllerLayer.Choices, v => { settings.Current.BehindButtons = v; Find<RadioButton>(v == null ? "TabControllers" : "TabBehind").IsChecked = true; });
+            FillCombo("BehindChoices", "Nothing", ControllerLayer.Choices, v => { settings.Current.BehindButtons = v; Find<RadioButton>(v == null ? "TabControllers" : Effects.UsesSound(v.Value) ? "TabSound" : "TabBehind").IsChecked = true; });
             FillCombo("ColourChoices", "Own colors", ColourLayer.Choices, v => settings.Current.ColoursNow = v);
-            string[] thirds = { "Low", "Mid", "High" };
-            for (int i = 0; i < 3; i++)
+            BuildRanges("RangePanel", "", ranges, rangeValues);
+            BuildRanges("BehindRangePanel", "Background ", behindRanges, behindRangeValues);
+            FillCombo("BehindColourChoices", "Own colors", ColourLayer.Choices, v => settings.Current.SetColoursOf(settings.Current.BehindButtons.Value, v));
+            FillCombo("BehindQuietChoices", "Nothing", QuietFallback.Choices, v => settings.Current.SetQuietOf(settings.Current.BehindButtons.Value, v));
+            OnSwitched(Find<CheckBox>("BehindAuto"), v => { settings.Current.ChangeLevels(settings.Current.BehindButtons.Value, l => l.AutoSensitivity = v); Changed(); SyncControls(); });
+            Slider sense = Find<Slider>("BehindSense");
+            sense.ValueChanged += delegate
             {
-                int third = i;
-                Slider s = ranges[i] = new Slider { Minimum = 1, Maximum = 100 };
-                System.Windows.Automation.AutomationProperties.SetName(s, thirds[i] + " sensitivity");
-                s.ValueChanged += delegate { if (!syncing) { settings.Current.SetBarSensitivity(third, (int)Math.Round(s.Value)); Changed(); ShowValues(); } };
-                DockPanel top = new DockPanel();
-                rangeValues[i] = new TextBlock { Foreground = (Brush)ui.FindResource("Muted") };
-                DockPanel.SetDock(rangeValues[i], Dock.Right);
-                top.Children.Add(rangeValues[i]); top.Children.Add(new TextBlock { Text = thirds[i] });
-                StackPanel column = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
-                column.Children.Add(top); column.Children.Add(s);
-                Find<Panel>("RangePanel").Children.Add(column);
-            }
+                if (syncing) return;
+                int v = (int)Math.Round(sense.Value);
+                settings.Current.ChangeLevels(settings.Current.BehindButtons.Value, l => { if (l.AutoSensitivity) l.AverageSeconds = v; else l.Speed = v; });
+                Changed(); ShowValues();
+            };
             Slider speed = Find<Slider>("Speed"), brightness = Find<Slider>("Brightness");
             speed.ValueChanged += delegate { if (!syncing) { int v = (int)Math.Round(speed.Value); if (Averaging) settings.Current.AverageSeconds = v; else if (KeyboardMic) settings.Current.MicSensitivity = v - 1; else settings.Current.Speed = v; Changed(); ShowValues(); } };
             brightness.ValueChanged += delegate { if (!syncing) { settings.Current.Brightness = (int)Math.Round(brightness.Value); Changed(); ShowValues(); } };
@@ -219,7 +217,7 @@ namespace Gk64Rgb
                 });
             };
 
-            foreach (string tab in new[] { "TabControllers", "TabBehind" }) Find<RadioButton>(tab).Checked += delegate { if (!syncing) SyncControls(); };
+            foreach (string tab in new[] { "TabControllers", "TabBehind", "TabSound" }) Find<RadioButton>(tab).Checked += delegate { if (!syncing) SyncControls(); };
             Slider behindSpeed = Find<Slider>("BehindSpeed");
             behindSpeed.ValueChanged += delegate { if (!syncing && settings.Current.BehindButtons != null) { settings.Current.SetSpeedOf(settings.Current.BehindButtons.Value, (int)Math.Round(behindSpeed.Value)); Changed(); ShowValues(); } };
             Find<RadioButton>("TargetMain").Checked += delegate { if (!syncing) SyncColour(); };
@@ -272,6 +270,26 @@ namespace Gk64Rgb
         }
 
         /// A dropdown of effects, with an entry for none of them at the top.
+        /// Low, Mid and High sliders for the sensitivity of the sound bars.
+        void BuildRanges(string panel, string prefix, Slider[] sliders, TextBlock[] values)
+        {
+            string[] thirds = { "Low", "Mid", "High" };
+            for (int i = 0; i < 3; i++)
+            {
+                int third = i;
+                Slider s = sliders[i] = new Slider { Minimum = 1, Maximum = 100 };
+                System.Windows.Automation.AutomationProperties.SetName(s, prefix + thirds[i] + " sensitivity");
+                s.ValueChanged += delegate { if (!syncing) { settings.Current.SetBarSensitivity(third, (int)Math.Round(s.Value)); Changed(); ShowValues(); } };
+                DockPanel top = new DockPanel();
+                values[i] = new TextBlock { Foreground = (Brush)ui.FindResource("Muted") };
+                DockPanel.SetDock(values[i], Dock.Right);
+                top.Children.Add(values[i]); top.Children.Add(new TextBlock { Text = thirds[i] });
+                StackPanel column = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
+                column.Children.Add(top); column.Children.Add(s);
+                Find<Panel>(panel).Children.Add(column);
+            }
+        }
+
         void FillCombo(string name, string none, EffectKind[] kinds, Action<EffectKind?> chosen)
         {
             ComboBox box = Find<ComboBox>(name);
@@ -328,7 +346,10 @@ namespace Gk64Rgb
         /// Whether the color card shows the colors of the effect behind the controller's buttons, instead of the controllers.
         bool ShowsBehind { get { return settings.Current.Effect == EffectKind.Controller && settings.Current.BehindButtons != null && !Editing && Find<RadioButton>("TabBehind").IsChecked == true; } }
 
-        EffectKind ColourSource { get { return ShowsBehind ? settings.Current.BehindButtons.Value : settings.Current.ColoursNow ?? settings.Current.Effect; } }
+        /// Whether a sound effect plays behind the controller's buttons.
+        bool SoundBehind { get { return settings.Current.Effect == EffectKind.Controller && settings.Current.BehindButtons != null && Effects.UsesSound(settings.Current.BehindButtons.Value); } }
+
+        EffectKind ColourSource { get { return ShowsBehind ? settings.Current.ColoursOf(settings.Current.BehindButtons.Value) ?? settings.Current.BehindButtons.Value : settings.Current.ColoursNow ?? settings.Current.Effect; } }
 
         bool EditingSecond { get { return Effects.SecondColour(ColourSource) != null && Find<RadioButton>("TargetBack").IsChecked == true; } }
 
@@ -367,6 +388,8 @@ namespace Gk64Rgb
         bool ByRange { get { return settings.Current.Effect == EffectKind.SoundBars && !settings.Current.AutoSensitivity; } }
         readonly Slider[] ranges = new Slider[3];
         readonly TextBlock[] rangeValues = new TextBlock[3];
+        readonly Slider[] behindRanges = new Slider[3];
+        readonly TextBlock[] behindRangeValues = new TextBlock[3];
         bool KeyboardMic { get { return settings.Current.Effect == EffectKind.KeyboardMic; } }
 
         /// With automatic sensitivity the second slider sets the averaging time instead.
@@ -375,7 +398,8 @@ namespace Gk64Rgb
         void ShowValues()
         {
             Find<TextBlock>("SpeedValue").Text = Averaging ? settings.Current.AverageSeconds + " s" : settings.Current.Effect == EffectKind.Controller ? settings.Current.Speed + "%" : KeyboardMic ? (settings.Current.MicSensitivity + 1).ToString() : settings.Current.Speed.ToString();
-            for (int i = 0; i < 3; i++) rangeValues[i].Text = settings.Current.BarSensitivity(i).ToString();
+            for (int i = 0; i < 3; i++) rangeValues[i].Text = behindRangeValues[i].Text = settings.Current.BarSensitivity(i).ToString();
+            if (SoundBehind) { Levels l = settings.Current.LevelsOf(settings.Current.BehindButtons.Value); Find<TextBlock>("BehindSenseValue").Text = l.AutoSensitivity ? l.AverageSeconds + " s" : l.Speed.ToString(); }
             if (settings.Current.BehindButtons != null) Find<TextBlock>("BehindSpeedValue").Text = settings.Current.SpeedOf(settings.Current.BehindButtons.Value).ToString();
             Find<TextBlock>("BrightnessValue").Text = settings.Current.Brightness + "%";
         }
@@ -400,8 +424,27 @@ namespace Gk64Rgb
             ShowIf("SpeedPanel", Effects.UsesSpeed(p.Effect) && !ByRange && (p.Effect != EffectKind.Controller || p.BehindButtons != null));
             ShowIf("RangePanel", ByRange);
             Find<ColumnDefinition>("SecondColumn").Width = new GridLength(ByRange ? 2.1 : 1, GridUnitType.Star);
-            for (int i = 0; i < 3; i++) ranges[i].Value = p.BarSensitivity(i);
-            bool behind = p.Effect == EffectKind.Controller && p.BehindButtons != null, behindMoves = behind && Effects.UsesSpeed(p.BehindButtons.Value);
+            for (int i = 0; i < 3; i++) ranges[i].Value = behindRanges[i].Value = p.BarSensitivity(i);
+            bool behind = p.Effect == EffectKind.Controller && p.BehindButtons != null, behindMoves = behind && !SoundBehind && Effects.UsesSpeed(p.BehindButtons.Value);
+            if (Find<RadioButton>("TabSound").IsChecked == true && !SoundBehind) Find<RadioButton>(behind ? "TabBehind" : "TabControllers").IsChecked = true;
+            Find<RadioButton>("TabBehind").Content = SoundBehind ? "Colors" : "Background colors"; // three tabs need shorter names
+            ShowIf("TabSound", SoundBehind);
+            bool showsSound = SoundBehind && !Editing && Find<RadioButton>("TabSound").IsChecked == true;
+            ShowIf("BehindSoundPanel", showsSound);
+            if (SoundBehind)
+            {
+                Levels l = p.LevelsOf(p.BehindButtons.Value);
+                bool byRange = p.BehindButtons == EffectKind.SoundBars && !l.AutoSensitivity;
+                Find<CheckBox>("BehindAuto").IsChecked = l.AutoSensitivity;
+                ShowIf("BehindSensePanel", !byRange); ShowIf("BehindRangePanel", byRange);
+                Slider sense = Find<Slider>("BehindSense");
+                sense.Minimum = l.AutoSensitivity ? Profile.MinAverageSeconds : 1; sense.Maximum = l.AutoSensitivity ? Profile.MaxAverageSeconds : 100;
+                sense.Value = l.AutoSensitivity ? l.AverageSeconds : l.Speed;
+                string label = l.AutoSensitivity ? "Average over" : "Sensitivity";
+                Find<TextBlock>("BehindSenseLabel").Text = label;
+                System.Windows.Automation.AutomationProperties.SetName(sense, "Background " + label.ToLowerInvariant());
+                SyncCombo("BehindColourChoices", p.ColoursOf(p.BehindButtons.Value)); SyncCombo("BehindQuietChoices", p.QuietOf(p.BehindButtons.Value));
+            }
             ShowIf("BehindSpeedPanel", behindMoves);
             Find<ColumnDefinition>("ThirdGap").Width = new GridLength(behindMoves ? 20 : 0);
             Find<ColumnDefinition>("ThirdColumn").Width = new GridLength(behindMoves ? 1 : 0, GridUnitType.Star);
@@ -431,9 +474,9 @@ namespace Gk64Rgb
             Find<TextBlock>("NoColour").Text = painted ? "This uses the keys you painted. To change them, select the Per-key effect."
                 : KeyboardMic ? "The keyboard listens with its own microphone, under the space bar, and lights itself: the louder the sound, the further the light reaches. The colors are fixed, and the picture shows only those.\n\nIt also works without this app: on the Standard layer, press Fn + \\ until it appears."
                 : Effects.BuiltIn(p.Effect) != 0 ? "The keyboard draws this effect by itself, so the app can only set its brightness, and the picture above stays dark.\n\nIt also works without this app: on the Standard layer, press Fn + \\ until it appears." : Mode.EffectNames[(int)ColourSource] + " uses its own colors, so there is nothing to pick.";
-            bool controllers = p.Effect == EffectKind.Controller && !ShowsBehind;
+            bool controllers = p.Effect == EffectKind.Controller && !ShowsBehind && !showsSound;
             ShowIf("ControllersPanel", controllers);
-            if (controllers) ShowIf("NoColour", false);
+            if (controllers || showsSound) ShowIf("NoColour", false);
             string secondColour = Effects.SecondColour(ColourSource);
             ShowIf("TargetPanel", secondColour != null);
             Find<RadioButton>("TargetMain").Content = ColourSource == EffectKind.SoundBars ? "Base" : "Main";

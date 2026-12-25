@@ -183,8 +183,15 @@
       <TextBlock x:Name="PaintHint" Style="{StaticResource Note}" Text="Drag across the keyboard to paint, right-click to erase."/>
     </StackPanel></Border>
     <Border Grid.Column="4" Style="{StaticResource CardBox}"><DockPanel>
-      <StackPanel x:Name="SideTabs" DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8"><RadioButton x:Name="TabControllers" Content="Controllers" GroupName="side" IsChecked="True" Margin="0,0,5,0"/><RadioButton x:Name="TabBehind" Content="Background colors" GroupName="side" Margin="0"/></StackPanel>
+      <StackPanel x:Name="SideTabs" DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8"><RadioButton x:Name="TabControllers" Content="Controllers" GroupName="side" IsChecked="True" Margin="0,0,5,0"/><RadioButton x:Name="TabBehind" Content="Background colors" GroupName="side" Margin="0"/><RadioButton x:Name="TabSound" Content="Sound" GroupName="side" Margin="5,0,0,0"/></StackPanel>
       <Grid>
+      <StackPanel x:Name="BehindSoundPanel">
+        <DockPanel Margin="0,4,0,10" ToolTip="Adapts to how loud the sound has been on average over the last seconds, so louder moments stand out at any volume. Pauses are not counted."><CheckBox x:Name="BehindAuto" DockPanel.Dock="Right" AutomationProperties.Name="Background automatic sensitivity"/><TextBlock Text="Automatic sensitivity" VerticalAlignment="Center"/></DockPanel>
+        <StackPanel x:Name="BehindSensePanel"><DockPanel><TextBlock x:Name="BehindSenseValue" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/><TextBlock x:Name="BehindSenseLabel"/></DockPanel><Slider x:Name="BehindSense" Minimum="1" Maximum="100"/></StackPanel>
+        <UniformGrid x:Name="BehindRangePanel" Columns="3" Margin="0,0,-16,0" ToolTip="Sensitivity of the low, middle and high notes: the left, middle and right third of the keyboard."/>
+        <TextBlock Text="Colors from" Margin="0,12,0,6"/><ComboBox x:Name="BehindColourChoices" AutomationProperties.Name="Background colors from"/>
+        <TextBlock Text="When nothing is playing, show" Margin="0,14,0,6"/><ComboBox x:Name="BehindQuietChoices" AutomationProperties.Name="Background when nothing is playing"/>
+      </StackPanel>
       <DockPanel x:Name="ControllersPanel"><TextBlock x:Name="ControllersHeading" DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Controllers"/>
         <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Note}" Margin="0,10,0,0" Text="Choose one to set up its buttons. The lights follow the controller you used last."/>
         <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ControllerRows"/></ScrollViewer></DockPanel>

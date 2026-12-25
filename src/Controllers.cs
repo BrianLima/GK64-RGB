@@ -152,17 +152,27 @@ namespace Gk64Rgb
         /// Place of each key in its row, shifted by one from row to row.
         static readonly Dictionary<Key, int> Turns = Layout.Keys.GroupBy(k => k.Y).SelectMany(row => row.OrderBy(k => k.X).Select((k, i) => new { Key = k, Turn = i + (int)(row.Key / 56) })).ToDictionary(x => x.Key, x => x.Turn);
 
-        public static readonly EffectKind[] Choices = { EffectKind.Rainbow, EffectKind.Wave, EffectKind.Cycle, EffectKind.Breathing, EffectKind.Twinkle, EffectKind.Rain, EffectKind.Fire, EffectKind.Solid, EffectKind.PerKey };
+        public static readonly EffectKind[] Choices = { EffectKind.Rainbow, EffectKind.Wave, EffectKind.Cycle, EffectKind.Breathing, EffectKind.Twinkle, EffectKind.Rain, EffectKind.Fire, EffectKind.Solid, EffectKind.PerKey, EffectKind.SoundBars, EffectKind.SoundPulse };
+
+        /// The profile as the effect behind the buttons sees it, or null when there is none.
+        public static Profile Background(Profile p)
+        {
+            if (p.Effect != EffectKind.Controller || p.BehindButtons == null) return null;
+            Profile behind = p.Showing(p.BehindButtons.Value);
+            behind.Brightness = p.Speed;
+            return behind;
+        }
 
         /// Call once per frame with the time since the previous call. map and inputs are null while no controller is connected.
-        public Rgb[] Apply(Profile p, ControllerMap map, IDictionary<string, double> inputs, double elapsed)
+        /// background is the finished picture behind the buttons if it needs more than a profile, as sound effects do.
+        public Rgb[] Apply(Profile p, ControllerMap map, IDictionary<string, double> inputs, double elapsed, Rgb[] background = null)
         {
             Rgb[] frame = new Rgb[Protocol.LedCount];
             Rgb black = new Rgb();
-            if (p.BehindButtons != null)
+            Profile behind = background == null ? Background(p) : null;
+            if (background != null) frame = (Rgb[])background.Clone();
+            else if (behind != null)
             {
-                Profile behind = p.Showing(p.BehindButtons.Value);
-                behind.Brightness = p.Speed;
                 phase += elapsed * Effects.CyclesPerSecond(behind.Speed);
                 frame = Effects.Render(behind, phase, None);
             }

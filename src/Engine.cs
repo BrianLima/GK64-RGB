@@ -113,16 +113,18 @@ namespace Gk64Rgb
                     double now = clock.Elapsed.TotalSeconds;
                     Profile p = profile;
                     double elapsed = Math.Min(0.25, now - last);
-                    phase += elapsed * Effects.CyclesPerSecond(p.Speed);
+                    // Sound effects are drawn the same way whether selected or behind the controller's buttons.
+                    Profile drawn = p.BehindButtons != null && Effects.UsesSound(p.BehindButtons.Value) ? ControllerLayer.Background(p) ?? p : p;
+                    phase += elapsed * Effects.CyclesPerSecond(drawn.Speed);
                     last = now;
                     Key k;
                     while (pressed.TryDequeue(out k)) presses.Add(new Press(k, phase));
                     presses.RemoveAll(x => phase - x.At >= Effects.RippleLife);
-                    if (Effects.UsesSound(p.Effect)) { if (sound == null) { sound = new SoundCapture(); quiet = new QuietFallback(); colours = new ColourLayer(); } }
+                    if (Effects.UsesSound(drawn.Effect)) { if (sound == null) { sound = new SoundCapture(); quiet = new QuietFallback(); colours = new ColourLayer(); } }
                     else if (sound != null) { sound.Dispose(); sound = null; }
-                    SoundLevels levels = sound == null ? null : sound.Analyzer.Read(elapsed, p.AutoSensitivity ? p.AverageSeconds : 0);
-                    Rgb[] next = Effects.Render(p, phase, presses, levels);
-                    frame = sound == null ? next : quiet.Apply(p, colours.Apply(p, next, levels, elapsed), levels, elapsed);
+                    SoundLevels levels = sound == null ? null : sound.Analyzer.Read(elapsed, drawn.AutoSensitivity ? drawn.AverageSeconds : 0);
+                    Rgb[] next = Effects.Render(drawn, phase, presses, levels);
+                    frame = sound == null ? next : quiet.Apply(drawn, colours.Apply(drawn, next, levels, elapsed), levels, elapsed);
                     if (p.Effect == EffectKind.Controller)
                     {
                         if (pads == null) { pads = new ControllerReader(); buttons = new ControllerLayer(); }
@@ -130,7 +132,7 @@ namespace Gk64Rgb
                         ControllerMap map = null;
                         if (pad != null && !maps.TryGetValue(pad.Id, out map)) map = ControllerMap.For(pad);
                         controller = pad; connected = pads.All;
-                        frame = buttons.Apply(p, map, pads.Take(), elapsed);
+                        frame = buttons.Apply(p, map, pads.Take(), elapsed, sound == null ? null : frame);
                     }
                     else if (pads != null) { pads.Dispose(); pads = null; controller = null; connected = new ControllerState[0]; }
 

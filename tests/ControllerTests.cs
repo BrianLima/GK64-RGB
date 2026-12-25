@@ -82,6 +82,39 @@ public static class ControllerTests
         Check.Equal(100, p.Speed, "current effect, within range");
     }
 
+    public static void SoundEffectsCanPlayBehindTheButtons()
+    {
+        Check.True(ControllerLayer.Choices.Contains(EffectKind.SoundBars) && ControllerLayer.Choices.Contains(EffectKind.SoundPulse), "offered");
+        Profile p = Make(EffectKind.SoundBars); p.Speed = 50; // background at half brightness
+        p.BarsColours = null; p.Color = p.Peak = "#FFFFFF";
+        p.ChangeLevels(EffectKind.SoundBars, l => l.Speed = 100);
+        Profile sound = ControllerLayer.Background(p);
+        Check.Equal("SoundBars 100 50", sound.Effect + " " + sound.Speed + " " + sound.Brightness);
+        SoundLevels loud = new SoundLevels { Playing = true, Bass = 1, Bands = Enumerable.Repeat(1.0, SoundAnalyzer.BandCount).ToArray() };
+        Rgb[] bars = Effects.Render(sound, 0, new Press[0], loud);
+        Check.True(bars[Layout.ById("E").Led].R > 100 && bars[Layout.ById("E").Led].R < 150, "bars at the background's brightness");
+        ControllerMap m = Map(new ButtonLight { Input = "A", Keys = { "Q" }, Color = "#00FF00" });
+        Rgb[] f = new ControllerLayer().Apply(p, m, Press("A", 1), 0.01, bars);
+        Check.Equal("#00FF00 " + At(bars, "E"), At(f, "Q") + " " + At(f, "E"), "button on top of the sound");
+        Check.Equal(null, ControllerLayer.Background(Make()), "nothing behind");
+        Check.Equal(null, ControllerLayer.Background(new Profile { Effect = EffectKind.Solid, BehindButtons = EffectKind.SoundBars }), "another effect");
+    }
+
+    public static void SoundSettingsCanBeChangedWhileTheControllerIsSelected()
+    {
+        Profile p = Make(EffectKind.SoundBars); p.Speed = 20;
+        p.ChangeLevels(EffectKind.SoundBars, l => { l.Speed = 66; l.AutoSensitivity = true; l.AverageSeconds = 33; });
+        Check.Equal("66 66", p.BarSensitivity(0) + " " + p.BarSensitivity(2), "bars start from their own sensitivity, not the background's brightness");
+        p.SetColoursOf(EffectKind.SoundBars, EffectKind.Fire); p.SetColoursOf(EffectKind.SoundPulse, EffectKind.Rain);
+        p.SetQuietOf(EffectKind.SoundBars, EffectKind.Solid); p.SetQuietOf(EffectKind.SoundPulse, null);
+        p.SwitchEffect(EffectKind.SoundBars);
+        Check.Equal("66 True 33 Fire Solid", p.Speed + " " + p.AutoSensitivity + " " + p.AverageSeconds + " " + p.ColoursNow + " " + p.QuietNow);
+        p.ChangeLevels(EffectKind.SoundBars, l => { l.AutoSensitivity = false; l.AverageSeconds = 9999; });
+        Check.Equal("66 False " + Profile.MaxAverageSeconds, p.Speed + " " + p.AutoSensitivity + " " + p.AverageSeconds, "selected effect, within range");
+        p.SwitchEffect(EffectKind.SoundPulse);
+        Check.True(p.ColoursNow == EffectKind.Rain && p.QuietNow == null && p.ColoursOf(EffectKind.Solid) == null, "pulse has its own");
+    }
+
     public static void ReleasedButtonsFadeOutQuickly()
     {
         ControllerMap m = Map(new ButtonLight { Input = "A", Keys = { "Q" }, Color = "#00FF00" });
