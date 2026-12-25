@@ -131,7 +131,28 @@
 
   <Grid x:Name="ControlsPage" Grid.Row="2" Margin="24,0,24,20" Height="366">
     <Grid.ColumnDefinitions><ColumnDefinition Width="212"/><ColumnDefinition Width="8"/><ColumnDefinition Width="*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="300"/></Grid.ColumnDefinitions>
-    <Border Style="{StaticResource CardBox}"><DockPanel>
+    <Border x:Name="ButtonsCard" Style="{StaticResource CardBox}" Visibility="Collapsed"><DockPanel>
+      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Buttons"/>
+      <Button x:Name="RemoveButton" DockPanel.Dock="Bottom" Content="Remove" Margin="0,6,0,0"/>
+      <Button x:Name="AddButton" DockPanel.Dock="Bottom" Content="Add button" Margin="0,8,0,0"/>
+      <ListBox x:Name="ButtonList" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Controller buttons"/>
+    </DockPanel></Border>
+    <Border x:Name="ButtonCard" Grid.Column="2" Style="{StaticResource CardBox}" Visibility="Collapsed"><StackPanel>
+      <TextBlock x:Name="ButtonName" Style="{StaticResource Heading}"/>
+      <TextBlock x:Name="ButtonHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
+      <StackPanel x:Name="ButtonOptions">
+        <TextBlock Text="When pressed" Margin="0,4,0,6"/>
+        <WrapPanel><RadioButton x:Name="ActionColor" Content="Change color" GroupName="action" Margin="0,0,5,5"/><RadioButton x:Name="ActionBrightness" Content="Change brightness" GroupName="action" Margin="0,0,5,5"/></WrapPanel>
+        <Grid x:Name="HoldPanel" Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <StackPanel><DockPanel><TextBlock x:Name="HoldPressedValue" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/><TextBlock Text="Pressed"/></DockPanel><Slider x:Name="HoldPressed" Minimum="0" Maximum="100" AutomationProperties.Name="Brightness when pressed"/></StackPanel>
+          <StackPanel Grid.Column="2"><DockPanel><TextBlock x:Name="HoldReleasedValue" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/><TextBlock Text="Released"/></DockPanel><Slider x:Name="HoldReleased" Minimum="0" Maximum="100" AutomationProperties.Name="Brightness when released"/></StackPanel>
+        </Grid>
+        <TextBlock Text="Keys" Margin="0,14,0,6"/>
+        <WrapPanel><Button x:Name="AllKeys" Content="Whole keyboard" Margin="0,0,6,0"/><Button x:Name="NoKeys" Content="No keys"/></WrapPanel>
+        <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="Click or drag across the keyboard above to add keys to this button, right-click to take them away."/>
+      </StackPanel>
+    </StackPanel></Border>
+    <Border x:Name="ProfilesCard" Style="{StaticResource CardBox}"><DockPanel>
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Profiles"/>
       <Button x:Name="OpenKeyboard" ToolTipService.ShowOnDisabled="True" ToolTipService.InitialShowDelay="200" DockPanel.Dock="Bottom" Content="Save to keyboard" Margin="0,6,0,0"/>
       <Grid DockPanel.Dock="Bottom" Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="6"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -139,20 +160,23 @@
       <TextBox x:Name="ProfileName" DockPanel.Dock="Bottom" MaxLength="40" ToolTip="Rename this profile" AutomationProperties.Name="Profile name"/>
       <ListBox x:Name="ProfileList" Background="Transparent" BorderThickness="0" Padding="0" Margin="0,0,0,8" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Profiles"/>
     </DockPanel></Border>
-    <Border Grid.Column="2" Style="{StaticResource CardBox}"><StackPanel>
+    <Border x:Name="EffectCard" Grid.Column="2" Style="{StaticResource CardBox}"><StackPanel>
       <TextBlock Style="{StaticResource Heading}" Text="Effect"/>
       <WrapPanel x:Name="EffectButtons"/>
-      <Grid Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Grid Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="20"/><ColumnDefinition x:Name="SecondColumn"/></Grid.ColumnDefinitions>
         <StackPanel><DockPanel><TextBlock x:Name="BrightnessValue" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/><TextBlock Text="Brightness"/></DockPanel>
           <Slider x:Name="Brightness" Minimum="0" Maximum="100" AutomationProperties.Name="Brightness"/></StackPanel>
         <StackPanel x:Name="SpeedPanel" Grid.Column="2"><DockPanel><TextBlock x:Name="SpeedValue" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/><TextBlock x:Name="SpeedLabel" Text="Speed"/></DockPanel>
           <Slider x:Name="Speed" Minimum="1" Maximum="100"/></StackPanel>
+        <UniformGrid x:Name="RangePanel" Grid.Column="2" Columns="3" Margin="0,0,-16,0" ToolTip="Sensitivity of the low, middle and high notes: the left, middle and right third of the keyboard."/>
         <StackPanel x:Name="PaintPanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" ToolTip="Click or drag across the keyboard to paint. Right-click to erase."><Button x:Name="FillAll" Content="Fill all" Margin="0,0,6,0"/><Button x:Name="ClearAll" Content="Clear all"/></StackPanel>
       </Grid>
       <StackPanel x:Name="DirectionPanel" Margin="0,12,0,0"><TextBlock Text="Direction" Margin="0,0,0,6"/><WrapPanel x:Name="Directions"/></StackPanel>
       <DockPanel x:Name="AutoPanel" Margin="0,8,0,0" ToolTip="Adapts to how loud the sound has been on average over the last seconds, so louder moments stand out at any volume. Pauses are not counted."><CheckBox x:Name="AutoSensitivity" DockPanel.Dock="Right" AutomationProperties.Name="Automatic sensitivity"/><TextBlock Text="Automatic sensitivity" VerticalAlignment="Center"/></DockPanel>
       <DockPanel x:Name="SourcePanel" Margin="0,8,0,0" ToolTip="Lets another effect color the keys, while the sound sets how bright they are. It uses the colors and speed that effect has in this profile."><ComboBox x:Name="ColourChoices" DockPanel.Dock="Right" Width="150" AutomationProperties.Name="Colors from"/><TextBlock Text="Colors from" VerticalAlignment="Center"/></DockPanel>
       <DockPanel x:Name="QuietPanel" Margin="0,8,0,0" ToolTip="Starts after 5 seconds of silence. It uses the colors and speed that effect has in this profile."><ComboBox x:Name="QuietChoices" DockPanel.Dock="Right" Width="150" AutomationProperties.Name="When nothing is playing, show"/><TextBlock Text="When nothing is playing, show" VerticalAlignment="Center"/></DockPanel>
+      <DockPanel x:Name="BehindPanel" Margin="0,8,0,0" ToolTip="Shown on keys that no pressed button is lighting. It uses the colors and speed that effect has in this profile."><ComboBox x:Name="BehindChoices" DockPanel.Dock="Right" Width="150" AutomationProperties.Name="Behind the buttons, show"/><TextBlock Text="Behind the buttons, show" VerticalAlignment="Center"/></DockPanel>
+      <DockPanel x:Name="ControllerPanel" Margin="0,8,0,0"><Button x:Name="OpenButtons" DockPanel.Dock="Right" Width="150" Content="Set up buttons"/><TextBlock x:Name="ControllerName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></DockPanel>
       <TextBlock x:Name="PaintHint" Style="{StaticResource Note}" Text="Drag across the keyboard to paint, right-click to erase."/>
     </StackPanel></Border>
     <Border Grid.Column="4" Style="{StaticResource CardBox}"><Grid>

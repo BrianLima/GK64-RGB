@@ -11,7 +11,7 @@ public static class SavedLightingTests
         {
             string why = SavedLighting.WhyNot(e);
             Check.Equal(SavedLighting.CanSave(e), why == null, e.ToString());
-            if (why != null) Check.True(why.StartsWith(Mode.EffectNames[(int)e]) && why.Contains(Effects.UsesSound(e) ? "sound" : Effects.BuiltIn(e) != 0 ? "Fn" : "key presses"), why);
+            if (why != null) Check.True(why.StartsWith(Mode.EffectNames[(int)e]) && why.Contains(Effects.UsesSound(e) ? "sound" : Effects.BuiltIn(e) != 0 ? "Fn" : e == EffectKind.Controller ? "controller" : "key presses"), why);
         }
     }
 
@@ -27,7 +27,7 @@ public static class SavedLightingTests
     public static void EffectsThatNeedThePcOrKeyPressesCannotBeSaved()
     {
         foreach (EffectKind e in Enum.GetValues(typeof(EffectKind)))
-            Check.Equal(!Effects.UsesSound(e) && !Effects.UsesKeyPresses(e) && Effects.BuiltIn(e) == 0, SavedLighting.CanSave(e), e.ToString());
+            Check.Equal(!Effects.UsesSound(e) && !Effects.UsesKeyPresses(e) && Effects.BuiltIn(e) == 0 && e != EffectKind.Controller, SavedLighting.CanSave(e), e.ToString());
     }
 
     public static void StillEffectsAreASingleFrameIncludingBrightness()

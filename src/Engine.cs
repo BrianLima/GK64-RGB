@@ -12,7 +12,7 @@ namespace Gk64Rgb
     /// Renders the active profile on a background thread and streams it to the keyboard, reconnecting as needed.
     public sealed class Engine : IDisposable
     {
-        const int FrameMs = 40;
+        const int FrameMs = 40, ControllerFrameMs = 10; // buttons should light up without a noticeable wait
         readonly bool useKeyboard;
         readonly Thread thread;
         readonly ConcurrentQueue<Key> pressed = new ConcurrentQueue<Key>();
@@ -39,6 +39,16 @@ namespace Gk64Rgb
         /// Layer the keyboard last reported, or 0 if not known yet.
         public int Layer { get { return layer; } }
         public Rgb[] CurrentFrame { get { return frame; } }
+        volatile Dictionary<string, ControllerMap> maps = new Dictionary<string, ControllerMap>();
+        volatile ControllerState controller;
+        /// The connected game controller while the controller effect is selected, or null.
+        public ControllerState Controller { get { return controller; } }
+        public void SetControllers(Dictionary<string, ControllerMap> all)
+        {
+            Dictionary<string, ControllerMap> copy = new Dictionary<string, ControllerMap>();
+            foreach (KeyValuePair<string, ControllerMap> m in all) copy[m.Key] = m.Value.Clone();
+            maps = copy;
+        }
         public void SetProfile(Profile p) { profile = p.Clone(); }
         public bool On { get { return on; } set { on = value; } }
         public int ExitLayer { set { exitLayer = value; } }
@@ -88,6 +98,8 @@ namespace Gk64Rgb
             SoundCapture sound = null;
             QuietFallback quiet = null;
             ColourLayer colours = null;
+            ControllerReader pads = null;
+            ControllerLayer buttons = null;
             Stopwatch clock = Stopwatch.StartNew();
             double last = 0, phase = 0, nextTry = 0;
             List<Press> presses = new List<Press>();
@@ -108,6 +120,16 @@ namespace Gk64Rgb
                     SoundLevels levels = sound == null ? null : sound.Analyzer.Read(elapsed, p.AutoSensitivity ? p.AverageSeconds : 0);
                     Rgb[] next = Effects.Render(p, phase, presses, levels);
                     frame = sound == null ? next : quiet.Apply(p, colours.Apply(p, next, levels, elapsed), levels, elapsed);
+                    if (p.Effect == EffectKind.Controller)
+                    {
+                        if (pads == null) { pads = new ControllerReader(); buttons = new ControllerLayer(); }
+                        ControllerState pad = pads.Current;
+                        ControllerMap map = null;
+                        if (pad != null && !maps.TryGetValue(pad.Id, out map)) map = ControllerMap.For(pad);
+                        controller = pad;
+                        frame = buttons.Apply(p, map, pads.Take(), elapsed);
+                    }
+                    else if (pads != null) { pads.Dispose(); pads = null; controller = null; }
 
                     if (useKeyboard)
                     {
@@ -159,11 +181,11 @@ namespace Gk64Rgb
                         }
                     }
                     else RunSave(null);
-                    int spare = FrameMs - (int)((clock.Elapsed.TotalSeconds - now) * 1000);
+                    int spare = (pads != null ? ControllerFrameMs : FrameMs) - (int)((clock.Elapsed.TotalSeconds - now) * 1000);
                     if (spare > 0) Thread.Sleep(spare);
                 }
             }
-            finally { if (keyboard != null) keyboard.Dispose(); if (sound != null) sound.Dispose(); }
+            finally { if (keyboard != null) keyboard.Dispose(); if (sound != null) sound.Dispose(); if (pads != null) pads.Dispose(); }
         }
 
         Keyboard Connect()

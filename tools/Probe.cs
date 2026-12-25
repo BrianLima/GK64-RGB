@@ -10,6 +10,7 @@ static class Probe
 {
     static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "controller") return Controller(args.Length > 1 ? int.Parse(args[1]) : 5);
         var paths = HidPort.Find();
         Console.WriteLine("Control interfaces: " + paths.Count);
         if (paths.Count == 0) return 1;
@@ -43,6 +44,23 @@ static class Probe
             return 0;
         }
         catch (Exception e) { Console.WriteLine("FAILED: " + e); return 1; }
+    }
+    /// "controller [seconds]": shows what a connected game controller reports.
+    static int Controller(int seconds)
+    {
+        using (ControllerReader r = new ControllerReader())
+        {
+            string last = null;
+            for (int t = 0; t < seconds * 1000; t += 20, Thread.Sleep(20))
+            {
+                ControllerState s = r.Current;
+                string now = s == null ? "No controller" : s.Name + " (" + s.Kind + ", " + s.Id + "):";
+                if (s != null) foreach (System.Collections.Generic.KeyValuePair<string, double> i in s.Inputs) if (i.Value > 0) now += " " + ControllerNames.Of(s.Kind, i.Key) + "=" + i.Value.ToString("0.0");
+                if (now != last) Console.WriteLine(now);
+                last = now;
+            }
+        }
+        return 0;
     }
     /// "mic [seconds]": runs the keyboard's microphone effect, then checks that streamed colors still work.
     static int Mic(string path, int seconds)

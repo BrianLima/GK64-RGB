@@ -30,7 +30,9 @@ static class Shot
         s.Profiles.Add(keys);
         s.Profiles.Add(new Profile { Name = "Music", Effect = EffectKind.SoundBars, Color = "#00FF40", Peak = "#FF0040" });
         SoundLevels levels = new SoundLevels { Bass = 0.9, Playing = true, Bands = new[] { 0.95, 1, 0.8, 0.62, 0.78, 0.9, 0.7, 0.5, 0.42, 0.6, 0.72, 0.5, 0.36, 0.25, 0.15 } };
-        string[] names = { "rainbow", "hotkeys", null, "per-key", "sound-bars" };
+        s.Profiles.Add(new Profile { Name = "Guitar", Effect = EffectKind.Controller });
+        s.Controllers["sample"] = ControllerMap.For(new ControllerState { Name = "Guitar", Kind = ControllerKind.Guitar });
+        string[] names = { "rainbow", "hotkeys", null, "per-key", "sound-bars", "controller" };
         for (int i = 0; i < names.Length; i++)
         {
             if (names[i] == null) continue;
@@ -41,7 +43,8 @@ static class Shot
                 w.Show();
                 w.ShowState(EngineState.Running, i == 4 ? "Speakers" : "");
                 if (i == 1) w.ShowPage("GuidePage");
-                w.DrawFrame(Effects.Render(s.Current, 0.1, new Press[0], levels));
+                if (i == 5) { w.SetUpButtons(); w.DrawFrame(); }
+                else w.DrawFrame(Effects.Render(s.Current, 0.1, new Press[0], levels));
                 Save(w, Path.Combine(folder, names[i] + ".png"), 1.5);
                 w.Exiting = true; w.Close();
             }

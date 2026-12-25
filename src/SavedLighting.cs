@@ -14,14 +14,14 @@ namespace Gk64Rgb
         const int RandomLoop = 120, Blend = 10;
 
         /// Sound needs the PC, and the keyboard's own key-press lighting works differently.
-        public static bool CanSave(EffectKind e) { return !Effects.UsesSound(e) && !Effects.UsesKeyPresses(e) && Effects.BuiltIn(e) == 0; }
+        public static bool CanSave(EffectKind e) { return !Effects.UsesSound(e) && !Effects.UsesKeyPresses(e) && Effects.BuiltIn(e) == 0 && e != EffectKind.Controller; }
 
         /// Explains to the user why an effect cannot be saved, or null when it can.
         public static string WhyNot(EffectKind e)
         {
             if (CanSave(e)) return null;
             if (Effects.BuiltIn(e) != 0) return Mode.EffectNames[(int)e] + " can't be saved to a layer, but it is already built into the Standard layer: press Fn + \\ there until it appears.";
-            return Mode.EffectNames[(int)e] + " can't be saved to the keyboard, because following " + (Effects.UsesSound(e) ? "the sound on your PC" : "your key presses") + " needs this app running.";
+            return Mode.EffectNames[(int)e] + " can't be saved to the keyboard, because following " + (e == EffectKind.Controller ? "your controller" : Effects.UsesSound(e) ? "the sound on your PC" : "your key presses") + " needs this app running.";
         }
 
         /// hold is how many frame times each frame stays on, above 1 only for loops too long to store otherwise.

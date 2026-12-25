@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
@@ -32,7 +33,7 @@ namespace Gk64Rgb
         static readonly EffectKind[] EffectOrder =
         {
             EffectKind.Solid, EffectKind.Breathing, EffectKind.Cycle, EffectKind.Rainbow, EffectKind.Wave, EffectKind.Twinkle, EffectKind.Rain,
-            EffectKind.Fire, EffectKind.Ripple, EffectKind.Reactive, EffectKind.SoundBars, EffectKind.SoundPulse, EffectKind.KeyboardMic, EffectKind.PerKey,
+            EffectKind.Fire, EffectKind.Ripple, EffectKind.Reactive, EffectKind.SoundBars, EffectKind.SoundPulse, EffectKind.KeyboardMic, EffectKind.Controller, EffectKind.PerKey,
             EffectKind.BuiltInSingleKey, EffectKind.BuiltInAurora, EffectKind.BuiltInRipple // started from the guide page, listed only while in use
         };
         readonly DispatcherTimer preview = new DispatcherTimer(DispatcherPriority.Render), save = new DispatcherTimer();
@@ -59,6 +60,8 @@ namespace Gk64Rgb
 
             BuildBoard();
             BuildControls();
+            BuildButtons();
+            engine.SetControllers(settings.Controllers);
             RefreshProfiles();
 
             engine.StateChanged += (s, d) => Dispatcher.BeginInvoke(new Action(() => ShowState(s, d)));
@@ -73,7 +76,7 @@ namespace Gk64Rgb
                 HwndSource.FromHwnd(h).AddHook(Hook);
             };
             preview.Interval = TimeSpan.FromMilliseconds(40);
-            preview.Tick += delegate { DrawFrame(); };
+            preview.Tick += delegate { WatchController(); DrawFrame(); };
             IsVisibleChanged += delegate { preview.IsEnabled = IsVisible; };
             save.Interval = TimeSpan.FromMilliseconds(400);
             save.Tick += delegate { SaveNow(); };
@@ -97,7 +100,7 @@ namespace Gk64Rgb
                 board.Children.Add(glow);
                 keys.Add(new KeyView { Key = k, Glow = glow, Label = label });
             }
-            MouseButtonEventHandler down = (s, e) => { if (settings.Current.Effect == EffectKind.PerKey) { board.CaptureMouse(); Paint(e.GetPosition(board), e.RightButton == MouseButtonState.Pressed); } };
+            MouseButtonEventHandler down = (s, e) => { if (settings.Current.Effect == EffectKind.PerKey || Editing && chosen != null) { board.CaptureMouse(); Paint(e.GetPosition(board), e.RightButton == MouseButtonState.Pressed); } };
             board.MouseLeftButtonDown += down;
             board.MouseRightButtonDown += down;
             board.MouseMove += (s, e) => { if (board.IsMouseCaptured) Paint(e.GetPosition(board), e.RightButton == MouseButtonState.Pressed); };
@@ -109,6 +112,7 @@ namespace Gk64Rgb
             foreach (KeyView v in keys)
             {
                 if (p.X < v.Key.X || p.X > v.Key.X + v.Key.Width || p.Y < v.Key.Y || p.Y > v.Key.Y + Layout.KeyHeight) continue;
+                if (Editing) { chosen.Keys.Remove(v.Key.Id); if (!erase) chosen.Keys.Add(v.Key.Id); ButtonsChanged(); return; }
                 if (erase) settings.Current.Keys.Remove(v.Key.Id); else settings.Current.Keys[v.Key.Id] = settings.Current.Color;
                 Changed();
                 return;
@@ -117,7 +121,7 @@ namespace Gk64Rgb
 
         public void DrawFrame(Rgb[] frame = null)
         {
-            frame = frame ?? engine.CurrentFrame;
+            frame = frame ?? (Editing ? ButtonsPicture() : null) ?? engine.CurrentFrame;
             foreach (KeyView v in keys)
             {
                 Rgb c = frame[v.Key.Led];
@@ -168,7 +172,23 @@ namespace Gk64Rgb
                 palettes.Add(choice, b);
             }
             FillCombo("QuietChoices", "Nothing", QuietFallback.Choices, v => settings.Current.QuietNow = v);
+            FillCombo("BehindChoices", "Nothing", ControllerLayer.Choices, v => settings.Current.BehindButtons = v);
             FillCombo("ColourChoices", "Own colors", ColourLayer.Choices, v => settings.Current.ColoursNow = v);
+            string[] thirds = { "Low", "Mid", "High" };
+            for (int i = 0; i < 3; i++)
+            {
+                int third = i;
+                Slider s = ranges[i] = new Slider { Minimum = 1, Maximum = 100 };
+                System.Windows.Automation.AutomationProperties.SetName(s, thirds[i] + " sensitivity");
+                s.ValueChanged += delegate { if (!syncing) { settings.Current.SetBarSensitivity(third, (int)Math.Round(s.Value)); Changed(); ShowValues(); } };
+                DockPanel top = new DockPanel();
+                rangeValues[i] = new TextBlock { Foreground = (Brush)ui.FindResource("Muted") };
+                DockPanel.SetDock(rangeValues[i], Dock.Right);
+                top.Children.Add(rangeValues[i]); top.Children.Add(new TextBlock { Text = thirds[i] });
+                StackPanel column = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
+                column.Children.Add(top); column.Children.Add(s);
+                Find<Panel>("RangePanel").Children.Add(column);
+            }
             Slider speed = Find<Slider>("Speed"), brightness = Find<Slider>("Brightness");
             speed.ValueChanged += delegate { if (!syncing) { int v = (int)Math.Round(speed.Value); if (Averaging) settings.Current.AverageSeconds = v; else if (KeyboardMic) settings.Current.MicSensitivity = v - 1; else settings.Current.Speed = v; Changed(); ShowValues(); } };
             brightness.ValueChanged += delegate { if (!syncing) { settings.Current.Brightness = (int)Math.Round(brightness.Value); Changed(); ShowValues(); } };
@@ -309,6 +329,7 @@ namespace Gk64Rgb
         void PickedColour(bool updateHex = true)
         {
             string hex = Colour.ToHex(Colour.FromHsv(hue, sat, val));
+            if (Editing) { chosen.Color = hex; ShowColour(updateHex); ButtonsChanged(); ShowButtonColour(); return; }
             if (!EditingSecond) settings.Current.Color = hex;
             else if (ColourSource == EffectKind.SoundBars) settings.Current.Peak = hex;
             else settings.Current.Background = hex;
@@ -318,7 +339,7 @@ namespace Gk64Rgb
 
         void SyncColour()
         {
-            Colour.ToHsv(Colour.Parse(!EditingSecond ? settings.Current.Color : ColourSource == EffectKind.SoundBars ? settings.Current.Peak : settings.Current.Background), out hue, out sat, out val);
+            Colour.ToHsv(Colour.Parse(Editing && chosen != null ? chosen.Color : !EditingSecond ? settings.Current.Color : ColourSource == EffectKind.SoundBars ? settings.Current.Peak : settings.Current.Background), out hue, out sat, out val);
             ShowColour();
         }
 
@@ -337,6 +358,9 @@ namespace Gk64Rgb
             syncing = was;
         }
 
+        bool ByRange { get { return settings.Current.Effect == EffectKind.SoundBars && !settings.Current.AutoSensitivity; } }
+        readonly Slider[] ranges = new Slider[3];
+        readonly TextBlock[] rangeValues = new TextBlock[3];
         bool KeyboardMic { get { return settings.Current.Effect == EffectKind.KeyboardMic; } }
 
         /// With automatic sensitivity the second slider sets the averaging time instead.
@@ -344,7 +368,8 @@ namespace Gk64Rgb
 
         void ShowValues()
         {
-            Find<TextBlock>("SpeedValue").Text = Averaging ? settings.Current.AverageSeconds + " s" : KeyboardMic ? (settings.Current.MicSensitivity + 1).ToString() : settings.Current.Speed.ToString();
+            Find<TextBlock>("SpeedValue").Text = Averaging ? settings.Current.AverageSeconds + " s" : settings.Current.Effect == EffectKind.Controller ? settings.Current.Speed + "%" : KeyboardMic ? (settings.Current.MicSensitivity + 1).ToString() : settings.Current.Speed.ToString();
+            for (int i = 0; i < 3; i++) rangeValues[i].Text = settings.Current.BarSensitivity(i).ToString();
             Find<TextBlock>("BrightnessValue").Text = settings.Current.Brightness + "%";
         }
 
@@ -359,13 +384,18 @@ namespace Gk64Rgb
             second.Minimum = Averaging ? Profile.MinAverageSeconds : 1;
             second.Maximum = Averaging ? Profile.MaxAverageSeconds : KeyboardMic ? Protocol.MicSensitivityMax + 1 : 100;
             second.Value = Averaging ? p.AverageSeconds : KeyboardMic ? p.MicSensitivity + 1 : p.Speed;
-            string secondLabel = Averaging ? "Average over" : Effects.UsesSound(p.Effect) || KeyboardMic ? "Sensitivity" : "Speed";
+            string secondLabel = Averaging ? "Average over" : p.Effect == EffectKind.Controller ? "Background" : Effects.UsesSound(p.Effect) || KeyboardMic ? "Sensitivity" : "Speed";
             System.Windows.Automation.AutomationProperties.SetName(second, secondLabel);
             Find<CheckBox>("AutoSensitivity").IsChecked = p.AutoSensitivity;
             Find<Slider>("Brightness").Value = p.Brightness;
             Find<TextBox>("ProfileName").Text = p.Name;
             Find<Button>("DeleteProfile").IsEnabled = settings.Profiles.Count > 1;
-            ShowIf("SpeedPanel", Effects.UsesSpeed(p.Effect));
+            ShowIf("SpeedPanel", Effects.UsesSpeed(p.Effect) && !ByRange && (p.Effect != EffectKind.Controller || p.BehindButtons != null));
+            ShowIf("RangePanel", ByRange);
+            Find<ColumnDefinition>("SecondColumn").Width = new GridLength(ByRange ? 2.1 : 1, GridUnitType.Star);
+            for (int i = 0; i < 3; i++) ranges[i].Value = p.BarSensitivity(i);
+            ShowIf("BehindPanel", p.Effect == EffectKind.Controller); ShowIf("ControllerPanel", p.Effect == EffectKind.Controller);
+            SyncCombo("BehindChoices", p.BehindButtons);
             Find<TextBlock>("SpeedLabel").Text = secondLabel;
             ShowIf("DirectionPanel", p.Effect == EffectKind.Rainbow);
             ShowIf("SourcePanel", Effects.UsesSound(p.Effect));
@@ -388,14 +418,16 @@ namespace Gk64Rgb
             Find<TextBlock>("NoColour").Text = painted ? "This uses the keys you painted. To change them, select the Per-key effect."
                 : KeyboardMic ? "The keyboard listens with its own microphone, under the space bar, and lights itself: the louder the sound, the further the light reaches. The colors are fixed, and the picture shows only those.\n\nIt also works without this app: on the Standard layer, press Fn + \\ until it appears."
                 : Effects.BuiltIn(p.Effect) != 0 ? "The keyboard draws this effect by itself, so the app can only set its brightness, and the picture above stays dark.\n\nIt also works without this app: on the Standard layer, press Fn + \\ until it appears." : Mode.EffectNames[(int)ColourSource] + " uses its own colors, so there is nothing to pick.";
+            if (p.Effect == EffectKind.Controller) Find<TextBlock>("NoColour").Text = "Lights keys while you hold buttons on a game controller. Choose Set up buttons to pick each button's keys and color.\n\nThe app remembers every controller's buttons and brings them back when you connect it.";
             string secondColour = Effects.SecondColour(ColourSource);
             ShowIf("TargetPanel", secondColour != null);
             Find<RadioButton>("TargetMain").Content = ColourSource == EffectKind.SoundBars ? "Base" : "Main";
             Find<RadioButton>("TargetBack").Content = secondColour;
-            Find<Canvas>("Board").Cursor = p.Effect == EffectKind.PerKey ? Cursors.Pen : null;
+            Find<Canvas>("Board").Cursor = p.Effect == EffectKind.PerKey || Editing ? Cursors.Pen : null;
             ShowValues();
             SyncColour();
             syncing = false;
+            SyncButtons();
         }
 
         void ShowIf(string name, bool visible) { Find<UIElement>(name).Visibility = visible ? Visibility.Visible : Visibility.Collapsed; }
@@ -435,17 +467,167 @@ namespace Gk64Rgb
         /// Shows a page in place of the main controls, or the main controls again for null.
         public void ShowPage(string page)
         {
-            ShowIf("BoardPage", page == null); ShowIf("ControlsPage", page == null);
+            bool main = page == null || page == "ButtonsPage"; // setting up buttons happens beside the picture of the keyboard
+            ShowIf("BoardPage", main); ShowIf("ControlsPage", main);
+            ShowIf("ProfilesCard", page == null); ShowIf("EffectCard", page == null);
+            ShowIf("ButtonsCard", page == "ButtonsPage"); ShowIf("ButtonCard", page == "ButtonsPage");
             ShowIf("Back", page != null);
             ShowIf("SettingsPage", page == "SettingsPage"); ShowIf("KeyboardPage", page == "KeyboardPage"); ShowIf("GuidePage", page == "GuidePage");
             Find<Button>("OpenGuide").IsEnabled = page != "GuidePage" && !engine.Saving;
             Find<Button>("OpenSettings").IsEnabled = page != "SettingsPage" && !engine.Saving;
             if (page != shownPage)
             {
+                bool within = main && (shownPage == null || shownPage == "ButtonsPage");
                 shownPage = page;
-                if (page == null) { Enter("BoardPage", -24); Enter("ControlsPage", -24); } else Enter(page, 48);
+                capturing = null;
+                SyncControls();
+                if (within) foreach (string card in page == null ? new[] { "ProfilesCard", "EffectCard" } : new[] { "ButtonsCard", "ButtonCard" }) Enter(card, page == null ? -24 : 48);
+                else if (page == null) { Enter("BoardPage", -24); Enter("ControlsPage", -24); } else Enter(page, 48);
             }
             RefreshSaveRows();
+        }
+
+        // ---- controller buttons -----------------------------------------------------------
+
+        ControllerMap map;          // buttons of the controller being set up
+        string mapId;
+        ButtonLight chosen;
+        Dictionary<string, double> capturing; // what was already pressed when "Add button" was chosen, or null
+
+        bool Editing { get { return shownPage == "ButtonsPage"; } }
+
+        void BuildButtons()
+        {
+            Find<Button>("OpenButtons").Click += delegate { SetUpButtons(); };
+            Find<Button>("AddButton").Click += delegate
+            {
+                ControllerState s = engine.Controller;
+                capturing = capturing != null || s == null ? null : new Dictionary<string, double>(s.Inputs);
+                SyncButtons();
+            };
+            Find<Button>("RemoveButton").Click += delegate { int at = map.Buttons.IndexOf(chosen); map.Buttons.Remove(chosen); chosen = map.Buttons.Count == 0 ? null : map.Buttons[Math.Min(at, map.Buttons.Count - 1)]; ButtonsChanged(); SyncControls(); };
+            Find<Button>("AllKeys").Click += delegate { chosen.Keys = Layout.Keys.Select(k => k.Id).ToList(); ButtonsChanged(); };
+            Find<Button>("NoKeys").Click += delegate { chosen.Keys.Clear(); ButtonsChanged(); };
+            Find<RadioButton>("ActionColor").Checked += delegate { if (!syncing) { chosen.Action = ButtonAction.Color; ButtonsChanged(); SyncControls(); } };
+            Find<RadioButton>("ActionBrightness").Checked += delegate { if (!syncing) { chosen.Action = ButtonAction.Brightness; ButtonsChanged(); SyncControls(); } };
+            Slider pressed = Find<Slider>("HoldPressed"), released = Find<Slider>("HoldReleased");
+            pressed.ValueChanged += delegate { if (!syncing) { chosen.Pressed = (int)Math.Round(pressed.Value); ButtonsChanged(); ShowHold(); } };
+            released.ValueChanged += delegate { if (!syncing) { chosen.Released = (int)Math.Round(released.Value); ButtonsChanged(); ShowHold(); } };
+            ListBox list = Find<ListBox>("ButtonList");
+            list.SelectionChanged += delegate { if (!syncing && list.SelectedIndex >= 0) { chosen = map.Buttons[list.SelectedIndex]; SyncControls(); } };
+        }
+
+        public void SetUpButtons() { LoadButtons(true); ShowPage("ButtonsPage"); }
+
+        /// Takes up the buttons of the connected controller, or the ones shown last while none is connected.
+        void LoadButtons(bool fresh)
+        {
+            ControllerState s = engine.Controller;
+            string id = s != null ? s.Id : mapId ?? settings.Controllers.Keys.FirstOrDefault();
+            if (id == mapId && !fresh) return;
+            mapId = id;
+            map = null;
+            if (id != null && !settings.Controllers.TryGetValue(id, out map))
+            {
+                map = ControllerMap.For(s);
+                settings.Controllers[id] = map;
+                ButtonsChanged();
+            }
+            chosen = map == null ? null : map.Buttons.FirstOrDefault();
+        }
+
+        void ButtonsChanged() { engine.SetControllers(settings.Controllers); QueueSave(); }
+
+        void SyncButtons()
+        {
+            if (!Editing) return;
+            syncing = true;
+            ListBox list = Find<ListBox>("ButtonList");
+            list.Items.Clear();
+            if (map != null)
+                foreach (ButtonLight b in map.Buttons)
+                {
+                    string name = ControllerNames.Of(map.Kind, b.Input);
+                    StackPanel row = new StackPanel { Orientation = Orientation.Horizontal };
+                    row.Children.Add(new Ellipse { Width = 12, Height = 12, Margin = new Thickness(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Center, Fill = b.Action == ButtonAction.Color ? new SolidColorBrush(ToWpf(Colour.Parse(b.Color))) : (Brush)new LinearGradientBrush(Colors.White, WpfColor.FromRgb(0x30, 0x30, 0x30), 0) });
+                    row.Children.Add(new TextBlock { Text = name });
+                    ListBoxItem item = new ListBoxItem { Content = row };
+                    System.Windows.Automation.AutomationProperties.SetName(item, name);
+                    list.Items.Add(item);
+                }
+            list.SelectedIndex = map == null ? -1 : map.Buttons.IndexOf(chosen);
+            list.ScrollIntoView(list.SelectedItem);
+            bool connected = engine.Controller != null, asking = capturing != null;
+            Button add = Find<Button>("AddButton");
+            add.IsEnabled = connected; add.Content = asking ? "Cancel" : "Add button";
+            Find<Button>("RemoveButton").IsEnabled = chosen != null && !asking;
+            Find<TextBlock>("ButtonName").Text = asking ? "Add button" : chosen != null ? ControllerNames.Of(map.Kind, chosen.Input) : map != null ? map.Name : "No controller";
+            Find<TextBlock>("ButtonHelp").Text = asking ? "Press a button on the controller now." : chosen != null ? "" : connected ? "Choose Add button, then press the button on the controller." : "Connect a game controller to set up its buttons.";
+            ShowIf("ButtonHelp", asking || chosen == null);
+            ShowIf("ButtonOptions", !asking && chosen != null);
+            bool colour = chosen != null && chosen.Action == ButtonAction.Color;
+            if (chosen != null)
+            {
+                Find<RadioButton>("ActionColor").IsChecked = colour; Find<RadioButton>("ActionBrightness").IsChecked = !colour;
+                Find<Slider>("HoldPressed").Value = chosen.Pressed; Find<Slider>("HoldReleased").Value = chosen.Released;
+                ShowIf("HoldPanel", !colour);
+                ShowHold();
+            }
+            ShowIf("ColourPanel", colour); ShowIf("TargetPanel", false); ShowIf("PalettePanel", false); ShowIf("NoColour", !colour);
+            Find<TextBlock>("NoColour").Text = chosen == null ? "" : "This button sets how bright its keys are, whatever they are showing, so there is no color to pick.\n\nTriggers and whammy bars change it gradually.";
+            syncing = false;
+        }
+
+        void ShowHold()
+        {
+            Find<TextBlock>("HoldPressedValue").Text = chosen.Pressed + "%"; Find<TextBlock>("HoldReleasedValue").Text = chosen.Released + "%";
+        }
+
+        void ShowButtonColour()
+        {
+            ListBoxItem item = Find<ListBox>("ButtonList").SelectedItem as ListBoxItem;
+            if (item != null) ((Ellipse)((StackPanel)item.Content).Children[0]).Fill = new SolidColorBrush(ToWpf(Colour.Parse(chosen.Color)));
+        }
+
+        string shownController = "";
+
+        /// Runs with the preview: notices controllers coming and going, and the press that "Add button" waits for.
+        void WatchController()
+        {
+            if (settings.Current.Effect != EffectKind.Controller) { if (Editing) ShowPage(null); return; }
+            ControllerState s = engine.Controller;
+            string now = s == null ? "No controller connected" : s.Name + " connected";
+            Find<TextBlock>("ControllerName").Text = now;
+            if (now + (s == null ? "" : s.Id) != shownController)
+            {
+                shownController = now + (s == null ? "" : s.Id);
+                if (Editing) { capturing = null; LoadButtons(false); SyncControls(); }
+            }
+            if (capturing == null || s == null) return;
+            foreach (KeyValuePair<string, double> i in s.Inputs.OrderByDescending(x => x.Value))
+            {
+                double before;
+                capturing.TryGetValue(i.Key, out before);
+                if (i.Value < before) capturing[i.Key] = i.Value; // released, so it may be pressed again
+                if (i.Value < 0.6 || i.Value - before < 0.5) continue;
+                capturing = null;
+                chosen = map.Buttons.FirstOrDefault(b => b.Input == i.Key);
+                if (chosen == null) { chosen = new ButtonLight { Input = i.Key, Color = ControllerNames.ColourOf(i.Key) }; map.Buttons.Add(chosen); ButtonsChanged(); }
+                SyncControls();
+                return;
+            }
+        }
+
+        /// While setting up: every button's keys, the chosen one's brightest. Pressing a button shows the real thing.
+        Rgb[] ButtonsPicture()
+        {
+            ControllerState s = engine.Controller;
+            if (map == null || capturing == null && s != null && map.Buttons.Any(b => s.Inputs.ContainsKey(b.Input) && s.Inputs[b.Input] > 0.3)) return null;
+            Rgb[] frame = new Rgb[Protocol.LedCount];
+            foreach (ButtonLight b in map.Buttons.OrderBy(x => x == chosen))
+                foreach (string k in b.Keys)
+                    if (b == chosen || b.Action == ButtonAction.Color) frame[Layout.ById(k).Led] = Colour.Mix(new Rgb(), b.Action == ButtonAction.Color ? Colour.Parse(b.Color) : new Rgb(200, 200, 200), b == chosen ? 1 : 0.3);
+            return frame;
         }
 
         static readonly EffectKind[] BuiltInOrder = { EffectKind.BuiltInSingleKey, EffectKind.BuiltInAurora, EffectKind.BuiltInRipple, EffectKind.KeyboardMic };

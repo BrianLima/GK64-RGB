@@ -7,7 +7,7 @@ using System.Web.Script.Serialization;
 namespace Gk64Rgb
 {
     /// Saved as numbers in settings.json: only ever add to the end.
-    public enum EffectKind { Solid, Breathing, Rainbow, Ripple, PerKey, Cycle, Wave, Twinkle, Rain, Fire, Reactive, SoundBars, SoundPulse, KeyboardMic, BuiltInSingleKey, BuiltInAurora, BuiltInRipple }
+    public enum EffectKind { Solid, Breathing, Rainbow, Ripple, PerKey, Cycle, Wave, Twinkle, Rain, Fire, Reactive, SoundBars, SoundPulse, KeyboardMic, BuiltInSingleKey, BuiltInAurora, BuiltInRipple, Controller }
 
     /// Which way a rainbow moves. Saved as numbers too.
     public enum Direction { Right, Left, Down, Up }
@@ -39,6 +39,15 @@ namespace Gk64Rgb
         public int MicSensitivity { get { return (ClampSpeed(Speed) - 1) / 20; } set { Speed = ClampSpeed(value * 20 + 20); } }
         /// Keyed by effect number, like Effect itself.
         public Dictionary<string, Levels> Levels { get; set; }
+        /// Sound bars without automatic sensitivity: sliders for the low, middle and high third. Null until moved, meaning Speed.
+        public int? BarsLow { get; set; }
+        public int? BarsMid { get; set; }
+        public int? BarsHigh { get; set; }
+        /// Third 0, 1 or 2 of the bars.
+        public int BarSensitivity(int third) { return (third == 0 ? BarsLow : third == 1 ? BarsMid : BarsHigh) ?? Speed; }
+        public void SetBarSensitivity(int third, int value) { value = ClampSpeed(value); if (third == 0) BarsLow = value; else if (third == 1) BarsMid = value; else BarsHigh = value; }
+        /// Effect shown behind the controller's buttons, or null for dark. Speed holds its brightness.
+        public EffectKind? BehindButtons { get; set; }
         public string Color { get; set; }
         public string Background { get; set; }
         /// Color of the tallest sound bars; separate because backgrounds are usually dark.
@@ -123,6 +132,10 @@ namespace Gk64Rgb
             if (PulseColours != null && !ColourLayer.Choices.Contains(PulseColours.Value)) PulseColours = null;
             if (Quiet != null && !QuietFallback.Choices.Contains(Quiet.Value)) Quiet = fallback.Quiet;
             if (PulseQuiet != null && !QuietFallback.Choices.Contains(PulseQuiet.Value)) PulseQuiet = fallback.PulseQuiet;
+            if (BehindButtons != null && !ControllerLayer.Choices.Contains(BehindButtons.Value)) BehindButtons = null;
+            if (BarsLow != null) BarsLow = ClampSpeed(BarsLow.Value);
+            if (BarsMid != null) BarsMid = ClampSpeed(BarsMid.Value);
+            if (BarsHigh != null) BarsHigh = ClampSpeed(BarsHigh.Value);
             Speed = ClampSpeed(Speed);
             Brightness = ClampBrightness(Brightness);
             AverageSeconds = ClampAverage(AverageSeconds);
@@ -148,6 +161,7 @@ namespace Gk64Rgb
         {
             Profiles = new List<Profile>();
             OnKeyboard = new Dictionary<string, Profile>();
+            Controllers = new Dictionary<string, ControllerMap>();
             LightingOn = true; CloseToTray = true; ExitLayer = 1;
         }
 
@@ -156,6 +170,9 @@ namespace Gk64Rgb
         public Profile SavedOn(int layer) { Profile p; return OnKeyboard.TryGetValue(layer.ToString(), out p) ? p : null; }
         public void RememberSaved(int layer, Profile p) { OnKeyboard[layer.ToString()] = p.Clone(); }
         public void ForgetSaved(int layer) { OnKeyboard.Remove(layer.ToString()); }
+
+        /// Button setups by controller id.
+        public Dictionary<string, ControllerMap> Controllers { get; set; }
 
         [ScriptIgnore]
         public Profile Current { get { return Profiles[Active]; } }
@@ -192,6 +209,8 @@ namespace Gk64Rgb
                 Profiles.Add(new Profile { Name = "Calm", Effect = EffectKind.Breathing, Speed = 15 });
             }
             OnKeyboard = (OnKeyboard ?? new Dictionary<string, Profile>()).Where(p => p.Value != null).ToDictionary(p => p.Key, p => p.Value);
+            Controllers = (Controllers ?? new Dictionary<string, ControllerMap>()).Where(c => c.Value != null).ToDictionary(c => c.Key, c => c.Value);
+            foreach (ControllerMap c in Controllers.Values) c.Repair();
             foreach (Profile p in Profiles.Concat(OnKeyboard.Values)) p.Repair();
             if (Active < 0 || Active >= Profiles.Count) Active = 0;
             if (ExitLayer < 1 || ExitLayer > 4) ExitLayer = 1;

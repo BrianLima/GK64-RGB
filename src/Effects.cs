@@ -34,7 +34,7 @@ namespace Gk64Rgb
                 default: return 0;
             }
         }
-        public static bool UsesColour(EffectKind e) { return e != EffectKind.Rainbow && e != EffectKind.Cycle && e != EffectKind.Fire && BuiltIn(e) == 0; }
+        public static bool UsesColour(EffectKind e) { return e != EffectKind.Rainbow && e != EffectKind.Cycle && e != EffectKind.Fire && e != EffectKind.Controller && BuiltIn(e) == 0; }
         public static bool UsesSpeed(EffectKind e) { return e != EffectKind.Solid && e != EffectKind.PerKey && (BuiltIn(e) == 0 || e == EffectKind.KeyboardMic); }
 
         /// What the second color means for an effect, or null when it has only one.
@@ -72,6 +72,7 @@ namespace Gk64Rgb
                     case EffectKind.SoundPulse: c = Colour.Mix(second, colour, SoundBrightness(p, k, sound)); break;
                     case EffectKind.KeyboardMic: c = MicColumns[k.Led % MicColumns.Length]; break; // drawn by the keyboard; this only shows its colors
                     case EffectKind.BuiltInSingleKey: case EffectKind.BuiltInAurora: case EffectKind.BuiltInRipple: c = black; break; // only the keyboard knows
+                    case EffectKind.Controller: c = black; break; // ControllerLayer draws it
                     case EffectKind.PerKey:
                         string hex;
                         c = p.Keys.TryGetValue(k.Id, out hex) ? Colour.Parse(hex) : black;
@@ -94,15 +95,15 @@ namespace Gk64Rgb
             "00A05E 00807E 005EA0 003EC0 001EE0 0000FE 1E00E0 3E00C0 5E00A0 7E0080 A0005E").Split(' '), Colour.Parse);
 
         /// Sound effects reuse the speed setting as sensitivity. Automatic sensitivity is already part of the sound levels.
-        static double Sensitivity(Profile p) { return p.AutoSensitivity ? 1 : 0.6 + p.Speed / 100.0 * 1.2; }
+        static double Sensitivity(Profile p, int speed) { return p.AutoSensitivity ? 1 : 0.6 + speed / 100.0 * 1.2; }
 
         /// How strongly the sound lights a key, 0..1.
         public static double SoundBrightness(Profile p, Key k, SoundLevels sound)
         {
             if (sound == null) return 0;
-            if (p.Effect == EffectKind.SoundPulse) return Math.Min(1, Math.Pow(sound.Bass, 2) * Sensitivity(p));
+            if (p.Effect == EffectKind.SoundPulse) return Math.Min(1, Math.Pow(sound.Bass, 2) * Sensitivity(p, p.Speed));
             int band = (int)(k.CentreX / Layout.Width * SoundAnalyzer.BandCount);
-            double height = Math.Min(1, sound.Bands[band] * Sensitivity(p)) * RowCount;
+            double height = Math.Min(1, sound.Bands[band] * Sensitivity(p, p.BarSensitivity(band * 3 / SoundAnalyzer.BandCount))) * RowCount;
             return Math.Max(0, Math.Min(1, height - RowFromBottom(k)));
         }
 

@@ -1,0 +1,143 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Gk64Rgb
+{
+    public enum ControllerKind { Other, Gamepad, Guitar, Drums }
+    /// What a controller button does to its keys. Saved as numbers: only ever add to the end.
+    public enum ButtonAction { Color, Brightness }
+
+    /// What a connected controller is and how far each of its inputs is pressed, 0..1.
+    public sealed class ControllerState
+    {
+        public string Id, Name;
+        public ControllerKind Kind;
+        public Dictionary<string, double> Inputs = new Dictionary<string, double>();
+    }
+
+    /// The keys one controller button lights, and how.
+    public sealed class ButtonLight
+    {
+        public string Input { get; set; }
+        public List<string> Keys { get; set; }
+        public ButtonAction Action { get; set; }
+        public string Color { get; set; }
+        /// Brightness of the keys while pressed and while not, for ButtonAction.Brightness.
+        public int Pressed { get; set; }
+        public int Released { get; set; }
+        public ButtonLight() { Keys = new List<string>(); Color = "#00B4FF"; Pressed = 100; Released = 25; }
+    }
+
+    /// The buttons set up for one controller, kept under its id so they come back whenever it is connected.
+    public sealed class ControllerMap
+    {
+        public string Name { get; set; }
+        public ControllerKind Kind { get; set; }
+        public List<ButtonLight> Buttons { get; set; }
+        public ControllerMap() { Name = "Controller"; Buttons = new List<ButtonLight>(); }
+
+        public ControllerMap Clone()
+        {
+            return new ControllerMap { Name = Name, Kind = Kind, Buttons = Buttons.Select(b => new ButtonLight { Input = b.Input, Keys = b.Keys.ToList(), Action = b.Action, Color = b.Color, Pressed = b.Pressed, Released = b.Released }).ToList() };
+        }
+
+        /// What a controller starts with: its colored buttons side by side across the keyboard, or nothing if its buttons are unknown.
+        public static ControllerMap For(ControllerState s)
+        {
+            ControllerMap m = new ControllerMap { Name = s.Name ?? "Controller", Kind = s.Kind };
+            string[] inputs = s.Kind == ControllerKind.Guitar ? new[] { "A", "B", "Y", "X", "LB" } : s.Kind == ControllerKind.Drums ? new[] { "B", "Y", "X", "RB", "A" } : s.Kind == ControllerKind.Gamepad ? new[] { "X", "A", "Y", "B" } : new string[0];
+            for (int i = 0; i < inputs.Length; i++)
+                m.Buttons.Add(new ButtonLight { Input = inputs[i], Color = ControllerNames.ColourOf(inputs[i]), Keys = Layout.Keys.Where(k => (int)(k.CentreX / Layout.Width * inputs.Length) == i).Select(k => k.Id).ToList() });
+            return m;
+        }
+
+        internal void Repair()
+        {
+            ButtonLight fresh = new ButtonLight();
+            Rgb c;
+            if (string.IsNullOrWhiteSpace(Name)) Name = "Controller";
+            if (!Enum.IsDefined(typeof(ControllerKind), Kind)) Kind = ControllerKind.Other;
+            Buttons = (Buttons ?? new List<ButtonLight>()).Where(b => b != null && !string.IsNullOrEmpty(b.Input)).ToList();
+            foreach (ButtonLight b in Buttons)
+            {
+                if (!Enum.IsDefined(typeof(ButtonAction), b.Action)) b.Action = ButtonAction.Color;
+                if (!Colour.TryParse(b.Color, out c)) b.Color = fresh.Color;
+                b.Pressed = Math.Max(0, Math.Min(100, b.Pressed)); b.Released = Math.Max(0, Math.Min(100, b.Released));
+                b.Keys = (b.Keys ?? fresh.Keys).Where(k => k != null && Layout.ById(k) != null).Distinct().ToList();
+            }
+        }
+    }
+
+    public static class ControllerNames
+    {
+        static readonly Dictionary<string, string> Guitar = new Dictionary<string, string> { { "A", "Green" }, { "B", "Red" }, { "Y", "Yellow" }, { "X", "Blue" }, { "LB", "Orange" }, { "Up", "Strum up" }, { "Down", "Strum down" }, { "Back", "Star power" } };
+        static readonly Dictionary<string, string> Drums = new Dictionary<string, string> { { "A", "Green" }, { "B", "Red" }, { "Y", "Yellow" }, { "X", "Blue" }, { "RB", "Orange" }, { "LB", "Kick pedal" } };
+        static readonly Dictionary<string, string> Plain = new Dictionary<string, string> { { "Up", "D-pad up" }, { "Down", "D-pad down" }, { "Left", "D-pad left" }, { "Right", "D-pad right" }, { "LS", "Left stick press" }, { "RS", "Right stick press" }, { "LT", "Left trigger" }, { "RT", "Right trigger" },
+            { "LX-", "Left stick left" }, { "LX+", "Left stick right" }, { "LY-", "Left stick down" }, { "LY+", "Left stick up" }, { "RX-", "Right stick left" }, { "RX+", "Right stick right" }, { "RY-", "Right stick down" }, { "RY+", "Right stick up" } };
+
+        /// What people call an input: XInput letters become fret and pad colors, and the numbers of other controllers "Button n".
+        public static string Of(ControllerKind kind, string input)
+        {
+            string name; int number;
+            if (kind == ControllerKind.Guitar && Guitar.TryGetValue(input, out name) || kind == ControllerKind.Drums && Drums.TryGetValue(input, out name) || Plain.TryGetValue(input, out name)) return name;
+            return int.TryParse(input, out number) ? "Button " + number : input;
+        }
+
+        public static string ColourOf(string input)
+        {
+            switch (input) { case "A": return "#00FF20"; case "B": return "#FF0000"; case "Y": return "#FFC800"; case "X": return "#0050FF"; case "LB": case "RB": return "#FF5000"; default: return "#00B4FF"; }
+        }
+    }
+
+    /// Draws the controller effect: the chosen background with the keys of pressed buttons on top.
+    public sealed class ControllerLayer
+    {
+        const double FadeSeconds = 0.12; // short enough for fast notes, long enough to see a brief tap
+        static readonly Press[] None = new Press[0];
+        readonly Dictionary<string, double> levels = new Dictionary<string, double>();
+        double phase;
+        /// Place of each key in its row, shifted by one from row to row.
+        static readonly Dictionary<Key, int> Turns = Layout.Keys.GroupBy(k => k.Y).SelectMany(row => row.OrderBy(k => k.X).Select((k, i) => new { Key = k, Turn = i + (int)(row.Key / 56) })).ToDictionary(x => x.Key, x => x.Turn);
+
+        public static readonly EffectKind[] Choices = { EffectKind.Rainbow, EffectKind.Wave, EffectKind.Cycle, EffectKind.Breathing, EffectKind.Twinkle, EffectKind.Rain, EffectKind.Fire, EffectKind.Solid, EffectKind.PerKey };
+
+        /// Call once per frame with the time since the previous call. map and inputs are null while no controller is connected.
+        public Rgb[] Apply(Profile p, ControllerMap map, IDictionary<string, double> inputs, double elapsed)
+        {
+            Rgb[] frame = new Rgb[Protocol.LedCount];
+            Rgb black = new Rgb();
+            if (p.BehindButtons != null)
+            {
+                Profile behind = p.Showing(p.BehindButtons.Value);
+                behind.Brightness = p.Speed;
+                phase += elapsed * Effects.CyclesPerSecond(behind.Speed);
+                frame = Effects.Render(behind, phase, None);
+            }
+            if (map == null) return frame;
+
+            foreach (ButtonLight b in map.Buttons)
+            {
+                double now, before;
+                if (inputs == null || !inputs.TryGetValue(b.Input, out now)) now = 0;
+                levels.TryGetValue(b.Input, out before);
+                levels[b.Input] = Math.Max(now, before - elapsed / FadeSeconds);
+            }
+            List<ButtonLight> lit = map.Buttons.Where(b => b.Action == ButtonAction.Color && levels[b.Input] > 0).ToList();
+            List<ButtonLight> dimmers = map.Buttons.Where(b => b.Action == ButtonAction.Brightness).ToList();
+            foreach (Key k in Layout.Keys)
+            {
+                List<ButtonLight> mine = lit.Where(b => b.Keys.Contains(k.Id)).ToList();
+                if (mine.Count > 0)
+                {
+                    // Buttons that share keys take turns across them, so all of them stay visible.
+                    ButtonLight b = mine[Turns[k] % mine.Count];
+                    frame[k.Led] = Colour.Mix(frame[k.Led], Colour.Mix(black, Colour.Parse(b.Color), p.Brightness / 100.0), levels[b.Input]);
+                }
+                foreach (ButtonLight b in dimmers)
+                    if (b.Keys.Contains(k.Id)) frame[k.Led] = Colour.Mix(black, frame[k.Led], (b.Released + (b.Pressed - b.Released) * levels[b.Input]) / 100.0);
+            }
+            return frame;
+        }
+    }
+}
