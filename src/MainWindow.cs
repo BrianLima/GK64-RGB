@@ -115,9 +115,9 @@ namespace Gk64Rgb
             }
         }
 
-        public void DrawFrame()
+        public void DrawFrame(Rgb[] frame = null)
         {
-            Rgb[] frame = engine.CurrentFrame;
+            frame = frame ?? engine.CurrentFrame;
             foreach (KeyView v in keys)
             {
                 Rgb c = frame[v.Key.Led];

@@ -6,6 +6,12 @@ Download the zip from [Releases](https://github.com/BrianLima/GK64-RGB/releases)
 
 This is an unofficial project, not connected to the keyboard's maker. It has been tested on one GK64 with firmware 1.10; other models are not supported.
 
+![The main window running the rainbow effect](docs/rainbow.png)
+
+| Sound bars | Per-key colors | Built-in effects and hotkeys |
+|---|---|---|
+| ![Sound bars effect](docs/sound-bars.png) | ![Keys painted one by one](docs/per-key.png) | ![List of the keyboard's own effects and Fn shortcuts](docs/hotkeys.png) |
+
 - **Effects:** solid, breathing, color cycle, rainbow, wave, twinkle, rain, fire, ripple and reactive (respond to key presses), sound bars and sound pulse, and per-key colors you paint on the picture of the keyboard.
 - **Sound effects** follow whatever the default Windows output is playing, and switch along with it. Audio is only analyzed in memory, never recorded.
 - **Keyboard mic** turns on the effect the keyboard draws itself from the microphone under its space bar. The app sets its brightness and sensitivity (1 to 5); its colors are fixed. The keyboard does not pass the sound on to the PC, so no other effect can use this microphone.
@@ -29,7 +35,7 @@ Settings are in `%AppData%\GK64-RGB\settings.json`.
 
 - `.\build.ps1 -Test` runs the tests.
 - `.\build.ps1 -Probe` builds `bin\Probe.exe`; `Probe.exe live` checks a connected keyboard. `Probe.exe mic [seconds]` tries the microphone and other built-in effects. `Probe.exe save <layer> <effect> [color]` permanently replaces a layer.
-- `.\build.ps1 -Shot` builds `bin\Shot.exe <folder>`, which saves pictures of the window.
+- `.\build.ps1 -Shot` builds `bin\Shot.exe <folder>`, which saves pictures of the window. `bin\Shot.exe docs readme` redraws the ones on this page.
 
 GitHub Actions tests and builds every push. Pushing a version tag (`git tag v1.0.0`, then `git push origin v1.0.0`) also drafts a release with the zip, ready to publish.
 

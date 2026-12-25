@@ -8,10 +8,57 @@ using Gk64Rgb;
 /// Renders the window for each effect to PNG files, without touching the keyboard or real settings.
 static class Shot
 {
+    static void Save(MainWindow w, string path, double scale)
+    {
+        w.UpdateLayout();
+        FrameworkElement c = (FrameworkElement)w.Content;
+        RenderTargetBitmap b = new RenderTargetBitmap((int)(c.ActualWidth * scale), (int)(c.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        b.Render(c);
+        PngBitmapEncoder p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(b));
+        using (FileStream f = File.Create(path)) p.Save(f);
+    }
+
+    /// The README's pictures. Sound bars are drawn from made-up levels, so nothing has to be playing.
+    static void Readme(string folder, string temp)
+    {
+        AppSettings s = AppSettings.Load(temp);
+        Profile keys = new Profile { Name = "Gaming", Effect = EffectKind.PerKey, Color = "#FF0050" };
+        foreach (Key k in Layout.Keys) keys.Keys[k.Id] = "#1430A0";
+        foreach (string id in "W A S D".Split(' ')) keys.Keys[id] = "#FF0050";
+        foreach (string id in "1 2 3 4 5".Split(' ')) keys.Keys[id] = "#FFB000";
+        foreach (string id in "Q E R F".Split(' ')) keys.Keys[id] = "#00E5FF";
+        s.Profiles.Add(keys);
+        s.Profiles.Add(new Profile { Name = "Music", Effect = EffectKind.SoundBars, Color = "#00FF40", Peak = "#FF0040" });
+        SoundLevels levels = new SoundLevels { Bass = 0.9, Playing = true, Bands = new[] { 0.95, 1, 0.8, 0.62, 0.78, 0.9, 0.7, 0.5, 0.42, 0.6, 0.72, 0.5, 0.36, 0.25, 0.15 } };
+        string[] names = { "rainbow", "hotkeys", null, "per-key", "sound-bars" };
+        for (int i = 0; i < names.Length; i++)
+        {
+            if (names[i] == null) continue;
+            s.Active = i == 1 ? 0 : i;
+            using (Engine e = new Engine(s.Current, true, 1, false))
+            {
+                MainWindow w = new MainWindow(s, temp, e, true, false) { Left = -5000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false, ShowActivated = false };
+                w.Show();
+                w.ShowState(EngineState.Running, i == 4 ? "Speakers" : "");
+                if (i == 1) w.ShowPage("GuidePage");
+                w.DrawFrame(Effects.Render(s.Current, 0.1, new Press[0], levels));
+                Save(w, Path.Combine(folder, names[i] + ".png"), 1.5);
+                w.Exiting = true; w.Close();
+            }
+        }
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
         string temp = Path.Combine(Path.GetTempPath(), "gk64-shot-" + Guid.NewGuid().ToString("N"), "s.json");
+        if (Array.IndexOf(args, "readme") > 0)
+        {
+            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Readme(args[0], temp);
+            if (Directory.Exists(Path.GetDirectoryName(temp))) Directory.Delete(Path.GetDirectoryName(temp), true);
+            return;
+        }
         AppSettings s = AppSettings.Load(temp);
         s.Profiles.Add(new Profile { Name = "Gaming", Effect = EffectKind.PerKey, Color = "#FF0050" });
         foreach (string k in "W A S D".Split(' ')) s.Profiles[3].Keys[k] = "#FF0050";
@@ -36,12 +83,8 @@ static class Shot
                 if (i == 3) w.ShowPage("GuidePage");
                 if (i == 4) { s.RememberSaved(4, s.Profiles[5]); w.ShowPage("KeyboardPage"); }
                 if (i == 6 && Array.IndexOf(args, "dialog") > 0) { w.ShowPage("KeyboardPage"); w.Ask("Replace the lighting on layer 3?", "Your keyboard's layer 3 will be replaced.", "Replace", delegate { }); }
-                w.DrawFrame(); w.UpdateLayout();
-                FrameworkElement c = (FrameworkElement)w.Content;
-                RenderTargetBitmap b = new RenderTargetBitmap((int)c.ActualWidth, (int)c.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-                b.Render(c);
-                PngBitmapEncoder p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(b));
-                using (FileStream f = File.Create(Path.Combine(args[0], "shot" + i + ".png"))) p.Save(f);
+                w.DrawFrame();
+                Save(w, Path.Combine(args[0], "shot" + i + ".png"), 1);
                 w.Exiting = true; w.Close();
             }
         }
