@@ -9,6 +9,8 @@ namespace Gk64Rgb
         readonly Queue<Part> parts = new Queue<Part>();
         double sum, length;
 
+        /// How much time it covers so far.
+        public double Seconds { get { return length; } }
         public double Value { get { return length > 0 ? sum / length : 0; } }
 
         public void Add(double value, double seconds, double over)

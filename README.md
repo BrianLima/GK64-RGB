@@ -18,7 +18,7 @@ This is an unofficial project, not connected to the keyboard's maker. It has bee
 - **Built-in effects and hotkeys** (keyboard icon, top right) lists the effects inside the keyboard and every `Fn` shortcut, and can start single key, aurora, ripple and keyboard mic directly.
 - **When nothing is playing**, sound bars and sound pulse fade into another effect after 5 seconds of silence and return as soon as there is sound. Choose which one, or *Nothing*, under the sliders.
 - **Colors from** lets another effect (rainbow, wave, your painted keys and so on) color sound bars or sound pulse, while the sound sets how bright each key is.
-- **Automatic sensitivity** (sound bars and sound pulse) measures the sound against its average loudness over the last 2 to 60 seconds, not counting pauses. Shorter times adapt faster; longer ones keep quiet passages looking quiet.
+- **Automatic sensitivity** (sound bars and sound pulse) measures the sound against its average loudness over the last 2 to 60 seconds, not counting pauses. In sound bars every column has its own average, so lows and highs move as much as the middle; without automatic sensitivity, each column follows its own loudest recent level. Shorter times adapt faster; longer ones keep quiet passages looking quiet.
 - **Rainbow** can move right, left, down or up, in vivid, pastel, sunset, ocean, aurora or candy colors.
 - **Profiles:** changes save automatically to the selected profile. Each effect in a profile keeps its own brightness and speed (or sensitivity). Switch profiles in the window or from the tray icon.
 - **Look:** follows the Windows light or dark theme and accent color, read when the app starts.

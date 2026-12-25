@@ -18,14 +18,18 @@ namespace Gk64Rgb
         readonly double[] window = new double[Size], re = new double[Size], im = new double[Size], levels = new double[BandCount];
         int at, sampleRate = 48000;
         bool fresh;
-        double peakDb = QuietestPeakDb;           // automatic gain: loudest recent level, sinking slowly
+        double peakDb = QuietestPeakDb;           // automatic gain for the bass: loudest recent level, sinking slowly
         const double HeadroomDb = 8;              // automatic sensitivity: room above the average for louder moments
-        readonly RollingAverage average = new RollingAverage(), bassAverage = new RollingAverage();
+        const double MaxBoostDb = 30;             // how far below the loudest band a quiet one may be and still fill its bar
+        readonly double[] bandPeakDb = new double[BandCount];
+        readonly RollingAverage[] averages = new RollingAverage[BandCount];
+        readonly RollingAverage bassAverage = new RollingAverage();
         double bass;
 
         public SoundAnalyzer()
         {
             for (int i = 0; i < Size; i++) window[i] = 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / Size);
+            for (int b = 0; b < BandCount; b++) { bandPeakDb[b] = SilenceDb; averages[b] = new RollingAverage(); }
         }
 
         public void Add(float[] mono, int count, int rate)
@@ -39,7 +43,7 @@ namespace Gk64Rgb
         }
 
         /// Call once per frame with the time since the previous call. averageOver is how many seconds of sound to measure
-        /// loudness against, or 0 to use the loudest recent level.
+        /// loudness against, or 0 to use the loudest recent level. Every band is measured against its own, so none depends on the others.
         public SoundLevels Read(double seconds, double averageOver = 0)
         {
             int rate; bool playing;
@@ -60,20 +64,31 @@ namespace Gk64Rgb
             peakDb = Math.Max(Math.Max(loudest, QuietestPeakDb), peakDb - 3 * seconds);
 
             bool audible = loudest > SilenceDb;
-            double top = peakDb, bassDb = Math.Max(db[0], Math.Max(db[1], db[2])), bassTop = peakDb; // bass is up to about 130 Hz
+            double[] tops = new double[BandCount];
+            double highestTop = QuietestPeakDb;
+            for (int b = 0; b < BandCount; b++)
+            {
+                bandPeakDb[b] = Math.Max(db[b], bandPeakDb[b] - 3 * seconds);
+                // Pauses are left out, or the first note after one would be blown up.
+                if (averageOver <= 0) averages[b].Clear();
+                else if (db[b] > SilenceDb) averages[b].Add(db[b], seconds, averageOver);
+                tops[b] = averageOver <= 0 ? bandPeakDb[b] : averages[b].Seconds > 0 ? averages[b].Value + HeadroomDb : SilenceDb;
+                highestTop = Math.Max(highestTop, tops[b]);
+            }
+            // A band with next to nothing in it must not have its hiss blown up.
+            for (int b = 0; b < BandCount; b++) tops[b] = Math.Max(tops[b], highestTop - MaxBoostDb);
+
+            double bassDb = Math.Max(db[0], Math.Max(db[1], db[2])), bassTop = peakDb; // bass is up to about 130 Hz
             if (averageOver > 0)
             {
-                // Pauses are left out, or the first note after one would be blown up.
-                if (audible) average.Add(loudest, seconds, averageOver);
                 if (bassDb > SilenceDb) bassAverage.Add(bassDb, seconds, averageOver);
-                top = Math.Max(QuietestPeakDb, average.Value + HeadroomDb);
                 bassTop = Math.Max(QuietestPeakDb, bassAverage.Value + HeadroomDb);
             }
-            else { average.Clear(); bassAverage.Clear(); }
+            else bassAverage.Clear();
 
             double fall = Math.Exp(-seconds / FallSeconds);
             SoundLevels result = new SoundLevels { Bands = new double[BandCount], Playing = audible };
-            for (int b = 0; b < BandCount; b++) result.Bands[b] = levels[b] = Math.Max(Level(db[b], top), levels[b] * fall);
+            for (int b = 0; b < BandCount; b++) result.Bands[b] = levels[b] = Math.Max(Level(db[b], tops[b]), levels[b] * fall);
             result.Bass = bass = Math.Max(Level(bassDb, bassTop), bass * fall);
             return result;
         }
