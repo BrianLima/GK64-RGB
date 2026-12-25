@@ -132,9 +132,10 @@
   <Grid x:Name="ControlsPage" Grid.Row="2" Margin="24,0,24,20" Height="366">
     <Grid.ColumnDefinitions><ColumnDefinition Width="212"/><ColumnDefinition Width="8"/><ColumnDefinition Width="*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="300"/></Grid.ColumnDefinitions>
     <Border x:Name="ButtonsCard" Style="{StaticResource CardBox}" Visibility="Collapsed"><DockPanel>
-      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Buttons"/>
-      <Button x:Name="RemoveButton" DockPanel.Dock="Bottom" Content="Remove" Margin="0,6,0,0"/>
-      <Button x:Name="AddButton" DockPanel.Dock="Bottom" Content="Add button" Margin="0,8,0,0"/>
+      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Controller"/>
+      <ComboBox x:Name="ControllerChoices" DockPanel.Dock="Top" AutomationProperties.Name="Controller to set up"/>
+      <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,6,0,10"><Ellipse x:Name="ChoiceDot" Width="8" Height="8" Margin="2,1,7,0" VerticalAlignment="Center"/><TextBlock x:Name="ChoiceStatus" Style="{StaticResource Note}"/></StackPanel>
+      <UniformGrid DockPanel.Dock="Bottom" Columns="2" Margin="0,8,-6,0"><Button x:Name="AddButton" Content="Add" Margin="0,0,6,0" ToolTip="Add a button by pressing it on the controller"/><Button x:Name="RemoveButton" Content="Remove" Margin="0,0,6,0"/></UniformGrid>
       <ListBox x:Name="ButtonList" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Controller buttons"/>
     </DockPanel></Border>
     <Border x:Name="ButtonCard" Grid.Column="2" Style="{StaticResource CardBox}" Visibility="Collapsed"><StackPanel>
@@ -181,6 +182,9 @@
       <TextBlock x:Name="PaintHint" Style="{StaticResource Note}" Text="Drag across the keyboard to paint, right-click to erase."/>
     </StackPanel></Border>
     <Border Grid.Column="4" Style="{StaticResource CardBox}"><Grid>
+      <DockPanel x:Name="ControllersPanel"><TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Controllers"/>
+        <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Note}" Margin="0,10,0,0" Text="Choose one to set up its buttons. The lights follow the controller you used last."/>
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ControllerRows"/></ScrollViewer></DockPanel>
       <TextBlock x:Name="NoColour" Foreground="{StaticResource Muted}" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center" Text="This effect uses its own colors, so there is nothing to pick."/>
       <StackPanel x:Name="PalettePanel"><TextBlock Style="{StaticResource Heading}" Text="Colors"/><UniformGrid x:Name="PaletteChoices" Columns="2" Margin="0,0,-8,0"/></StackPanel>
       <DockPanel x:Name="ColourPanel">

@@ -94,6 +94,51 @@ namespace Gk64Rgb
         }
     }
 
+    /// Collects readings of a controller until the lights ask for them.
+    public sealed class PressMemory
+    {
+        readonly Dictionary<string, double> strongest = new Dictionary<string, double>();
+        Dictionary<string, double> latest = new Dictionary<string, double>();
+
+        public void Add(Dictionary<string, double> inputs)
+        {
+            latest = inputs;
+            foreach (KeyValuePair<string, double> i in inputs) { double before; strongest.TryGetValue(i.Key, out before); strongest[i.Key] = Math.Max(before, i.Value); }
+        }
+
+        public void Clear() { strongest.Clear(); latest = new Dictionary<string, double>(); }
+
+        /// The strongest each input has been since the last call, so that not even the shortest tap is missed.
+        /// Without a new reading in between, what was held then is still held.
+        public Dictionary<string, double> Take()
+        {
+            Dictionary<string, double> result = new Dictionary<string, double>(strongest.Count > 0 ? strongest : latest);
+            strongest.Clear();
+            return result;
+        }
+    }
+
+    /// One line in the list of controllers.
+    public sealed class ControllerEntry
+    {
+        public string Id, Name;
+        public bool Connected, InUse;
+        public string Status { get { return InUse ? "In use" : Connected ? "Connected" : "Not connected"; } }
+
+        /// Connected controllers first, then the remembered ones that are not connected.
+        public static List<ControllerEntry> List(IList<ControllerState> connected, ControllerState used, IDictionary<string, ControllerMap> saved)
+        {
+            List<ControllerEntry> all = new List<ControllerEntry>();
+            foreach (IGrouping<string, ControllerState> same in connected.GroupBy(c => c.Id))
+                all.Add(new ControllerEntry { Id = same.Key, Name = same.First().Name + (same.Count() > 1 ? " (" + same.Count() + ")" : ""), Connected = true, InUse = used != null && used.Id == same.Key });
+            foreach (KeyValuePair<string, ControllerMap> m in saved.OrderBy(m => m.Value.Name, StringComparer.OrdinalIgnoreCase))
+                if (!all.Any(e => e.Id == m.Key)) all.Add(new ControllerEntry { Id = m.Key, Name = m.Value.Name });
+            foreach (IGrouping<string, ControllerEntry> clash in all.GroupBy(e => e.Name).Where(g => g.Count() > 1).ToList())
+                foreach (ControllerEntry e in clash) e.Name += " " + e.Id.Replace("VID_", "").Replace("&PID_", ":");
+            return all;
+        }
+    }
+
     /// Draws the controller effect: the chosen background with the keys of pressed buttons on top.
     public sealed class ControllerLayer
     {

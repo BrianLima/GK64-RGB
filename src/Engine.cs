@@ -43,6 +43,9 @@ namespace Gk64Rgb
         volatile ControllerState controller;
         /// The connected game controller while the controller effect is selected, or null.
         public ControllerState Controller { get { return controller; } }
+        volatile ControllerState[] connected = new ControllerState[0];
+        /// All connected game controllers while the controller effect is selected.
+        public ControllerState[] Connected { get { return connected; } }
         public void SetControllers(Dictionary<string, ControllerMap> all)
         {
             Dictionary<string, ControllerMap> copy = new Dictionary<string, ControllerMap>();
@@ -126,10 +129,10 @@ namespace Gk64Rgb
                         ControllerState pad = pads.Current;
                         ControllerMap map = null;
                         if (pad != null && !maps.TryGetValue(pad.Id, out map)) map = ControllerMap.For(pad);
-                        controller = pad;
+                        controller = pad; connected = pads.All;
                         frame = buttons.Apply(p, map, pads.Take(), elapsed);
                     }
-                    else if (pads != null) { pads.Dispose(); pads = null; controller = null; }
+                    else if (pads != null) { pads.Dispose(); pads = null; controller = null; connected = new ControllerState[0]; }
 
                     if (useKeyboard)
                     {

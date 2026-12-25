@@ -25,6 +25,46 @@ public static class ControllerTests
         Check.Equal("#000000", At(new ControllerLayer().Apply(Make(), m, Press("A", 0), 0.01), "Q"), "released");
     }
 
+    public static void HeldButtonsStayHeldBetweenReadings()
+    {
+        PressMemory m = new PressMemory();
+        m.Add(Press("A", 1, "B", 0));
+        Check.Equal("1 1 1", m.Take()["A"] + " " + m.Take()["A"] + " " + m.Take()["A"], "asked faster than the controller is read");
+        m.Add(Press("A", 0, "B", 1)); m.Add(Press("A", 0, "B", 0));
+        Dictionary<string, double> t = m.Take();
+        Check.Equal("0 1 0", t["A"] + " " + t["B"] + " " + m.Take()["B"], "a tap between two calls is seen once");
+        m.Add(Press("A", 1)); m.Clear();
+        Check.Equal(0, m.Take().Count, "another controller");
+    }
+
+    public static void AHeldBrightnessButtonDoesNotFlicker()
+    {
+        ControllerMap map = Map(new ButtonLight { Input = "A", Keys = { "Q" }, Action = ButtonAction.Brightness, TransitionMs = 50, Pressed = 25, Released = 100 });
+        ControllerLayer l = new ControllerLayer(); PressMemory m = new PressMemory();
+        HashSet<int> seen = new HashSet<int>();
+        for (int i = 0; i < 100; i++)
+        {
+            if (i % 3 == 0) m.Add(Press("A", 1));
+            int now = l.Apply(Make(EffectKind.Solid), map, m.Take(), 0.01)[Layout.ById("Q").Led].R;
+            if (i > 20) seen.Add(now);
+        }
+        Check.Equal(1, seen.Count, "steady while held");
+    }
+
+    public static void ConnectedControllersAreListedFirstAndTheUsedOneMarked()
+    {
+        ControllerState pad = new ControllerState { Id = "VID_045E&PID_0B13", Name = "Xbox controller", Kind = ControllerKind.Gamepad }, pad2 = new ControllerState { Id = "VID_045E&PID_028E", Name = "Xbox controller", Kind = ControllerKind.Gamepad };
+        Dictionary<string, ControllerMap> saved = new Dictionary<string, ControllerMap> { { "VID_1&PID_2", new ControllerMap { Name = "Old pad" } }, { Guitar.Id, ControllerMap.For(Guitar) } };
+        Check.Equal("Guitar: Connected|Xbox controller: In use|Old pad: Not connected", List(new[] { Guitar, pad }, pad, saved));
+        Check.Equal("Guitar (2): In use|Old pad: Not connected", List(new[] { Guitar, Guitar }, Guitar, saved), "two of one model share their buttons");
+        Check.Equal("Xbox controller 045E:0B13: In use|Xbox controller 045E:028E: Connected|Guitar: Not connected|Old pad: Not connected", List(new[] { pad, pad2 }, pad, saved), "same name, different models");
+        Check.Equal("", List(new ControllerState[0], null, new Dictionary<string, ControllerMap>()));
+    }
+    static string List(ControllerState[] connected, ControllerState used, Dictionary<string, ControllerMap> saved)
+    {
+        return string.Join("|", ControllerEntry.List(connected, used, saved).Select(e => e.Name + ": " + e.Status));
+    }
+
     public static void ReleasedButtonsFadeOutQuickly()
     {
         ControllerMap m = Map(new ButtonLight { Input = "A", Keys = { "Q" }, Color = "#00FF00" });

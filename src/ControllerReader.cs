@@ -14,10 +14,11 @@ namespace Gk64Rgb
     {
         const int PollMs = 5, ScanMs = 2000, Slots = 4;
         readonly object gate = new object();
-        readonly Dictionary<string, double> strongest = new Dictionary<string, double>();
+        readonly PressMemory presses = new PressMemory();
         readonly Thread thread;
         volatile bool stopping;
         volatile ControllerState current;
+        volatile ControllerState[] all = new ControllerState[0];
 
         sealed class Pad { public ControllerState State; public int Slot; public HidPad Hid; public bool Active; public readonly Dictionary<string, Rest> Rests = new Dictionary<string, Rest>(); }
         sealed class Rest { public double Lowest; }
@@ -31,15 +32,13 @@ namespace Gk64Rgb
         /// The controller used last, or the first one connected; null when there is none. Replaced as a whole on every reading.
         public ControllerState Current { get { return current; } }
 
+        /// Every connected controller, with what is pressed on it.
+        public ControllerState[] All { get { return all; } }
+
         /// The strongest each input has been since the last call, so that not even the shortest tap is missed.
         public Dictionary<string, double> Take()
         {
-            lock (gate)
-            {
-                Dictionary<string, double> result = new Dictionary<string, double>(strongest);
-                strongest.Clear();
-                return result;
-            }
+            lock (gate) return presses.Take();
         }
 
         public void Dispose() { stopping = true; thread.Join(1000); }
@@ -59,11 +58,11 @@ namespace Gk64Rgb
                 if (used == null || !pads.Contains(used)) used = pads.FirstOrDefault();
                 lock (gate)
                 {
-                    if (used == null || current == null || current.Id != used.State.Id) strongest.Clear();
-                    if (used != null)
-                        foreach (KeyValuePair<string, double> i in used.State.Inputs) { double before; strongest.TryGetValue(i.Key, out before); strongest[i.Key] = Math.Max(before, i.Value); }
+                    if (used == null || current == null || current.Id != used.State.Id) presses.Clear();
+                    if (used != null) presses.Add(used.State.Inputs);
                     current = used == null ? null : used.State;
                 }
+                all = pads.Select(p => p.State).ToArray();
                 Thread.Sleep(pads.Count > 0 ? PollMs : 100);
             }
             foreach (Pad p in pads) if (p.Hid != null) p.Hid.Dispose();
@@ -126,7 +125,7 @@ namespace Gk64Rgb
 
         static void Update(Pad p, Dictionary<string, double> inputs)
         {
-            p.Active = inputs.Any(i => i.Value > 0.5);
+            p.Active = inputs.Any(i => i.Value > 0.5 && i.Key != "Tilt"); // a guitar standing upright is not being played
             p.State = new ControllerState { Id = p.State.Id, Name = p.State.Name, Kind = p.State.Kind, Inputs = inputs };
         }
 

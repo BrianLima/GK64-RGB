@@ -43,7 +43,13 @@ static class Shot
                 w.Show();
                 w.ShowState(EngineState.Running, i == 4 ? "Speakers" : "");
                 if (i == 1) w.ShowPage("GuidePage");
-                if (i == 5) { w.SetUpButtons(); w.DrawFrame(); }
+                if (i == 5)
+                {
+                    const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    ControllerState guitar = new ControllerState { Id = "sample", Name = "Guitar", Kind = ControllerKind.Guitar, Inputs = new System.Collections.Generic.Dictionary<string, double>() };
+                    typeof(Engine).GetField("controller", hidden).SetValue(e, guitar); typeof(Engine).GetField("connected", hidden).SetValue(e, new[] { guitar });
+                    w.SetUpButtons(); typeof(MainWindow).GetMethod("WatchController", hidden).Invoke(w, null); w.DrawFrame();
+                }
                 else w.DrawFrame(Effects.Render(s.Current, 0.1, new Press[0], levels));
                 Save(w, Path.Combine(folder, names[i] + ".png"), 1.5);
                 w.Exiting = true; w.Close();
@@ -52,27 +58,38 @@ static class Shot
     }
 
     /// Swaps and unplugs made-up controllers while their buttons are being set up, in every order, with "Add button" waiting or not.
-    static void Swap(string temp)
+    static void Swap(string folder, string temp)
     {
         AppSettings s = AppSettings.Load(temp);
         s.Current.Effect = EffectKind.Controller;
         ControllerState xbox = new ControllerState { Id = "xbox", Name = "Xbox controller", Kind = ControllerKind.Gamepad }, guitar = new ControllerState { Id = "guitar", Name = "Guitar", Kind = ControllerKind.Guitar }, other = new ControllerState { Id = "other", Name = "Game controller", Kind = ControllerKind.Other };
         const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        System.Reflection.FieldInfo connected = typeof(Engine).GetField("controller", hidden);
+        System.Reflection.FieldInfo connected = typeof(Engine).GetField("controller", hidden), every = typeof(Engine).GetField("connected", hidden);
         System.Reflection.MethodInfo watch = typeof(MainWindow).GetMethod("WatchController", hidden);
         using (Engine e = new Engine(s.Current, true, 1, false))
         {
             MainWindow w = new MainWindow(s, temp, e, true, false) { Left = -5000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false, ShowActivated = false };
             w.Show();
             w.SetUpButtons();
+            foreach (ControllerState c in new[] { xbox, guitar, other }) c.Inputs = new System.Collections.Generic.Dictionary<string, double>();
+            connected.SetValue(e, guitar); every.SetValue(e, new[] { xbox, guitar });
+            s.Controllers["old"] = new ControllerMap { Name = "Drum kit", Kind = ControllerKind.Drums };
+            w.SetUpButtons(); watch.Invoke(w, null); w.DrawFrame(); Save(w, Path.Combine(folder, "pads-setup.png"), 1);
+            w.SetUpButtons("old"); watch.Invoke(w, null); w.DrawFrame(); Save(w, Path.Combine(folder, "pads-offline.png"), 1);
+            w.ShowPage(null); w.Width = w.MinWidth; w.Height = w.MinHeight; w.UpdateLayout(); watch.Invoke(w, null); w.DrawFrame(); Save(w, Path.Combine(folder, "pads-main.png"), 1);
+            w.SetUpButtons(); watch.Invoke(w, null); w.DrawFrame(); Save(w, Path.Combine(folder, "pads-min.png"), 1);
+            s.Controllers.Remove("old");
             Random r = new Random(1);
             ControllerState[] all = { null, xbox, guitar, other, null };
             System.Windows.Controls.Button add = (System.Windows.Controls.Button)((FrameworkElement)w.Content).FindName("AddButton");
+            System.Windows.Controls.ComboBox choices = (System.Windows.Controls.ComboBox)((FrameworkElement)w.Content).FindName("ControllerChoices");
             for (int i = 0; i < 2000; i++)
             {
                 ControllerState c = all[r.Next(all.Length)];
                 if (c != null) { c = new ControllerState { Id = c.Id, Name = c.Name, Kind = c.Kind }; c.Inputs = new System.Collections.Generic.Dictionary<string, double>(); foreach (string k in "A B Up Down 1 2".Split(' ')) c.Inputs[k] = r.Next(2); }
                 connected.SetValue(e, c);
+                every.SetValue(e, c == null ? new ControllerState[0] : r.Next(2) == 0 ? new[] { c } : new[] { xbox, c, guitar });
+                if (r.Next(6) == 0 && choices.Items.Count > 0) choices.SelectedIndex = r.Next(choices.Items.Count);
                 if (r.Next(3) == 0 && add.IsEnabled) add.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 if (r.Next(10) == 0) { w.ShowPage(null); w.SetUpButtons(); }
                 watch.Invoke(w, null); w.DrawFrame();
@@ -90,7 +107,7 @@ static class Shot
         if (Array.IndexOf(args, "readme") > 0 || Array.IndexOf(args, "swap") > 0)
         {
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            if (Array.IndexOf(args, "swap") > 0) Swap(temp); else Readme(args[0], temp);
+            if (Array.IndexOf(args, "swap") > 0) Swap(args[0], temp); else Readme(args[0], temp);
             if (Directory.Exists(Path.GetDirectoryName(temp))) Directory.Delete(Path.GetDirectoryName(temp), true);
             return;
         }

@@ -418,7 +418,8 @@ namespace Gk64Rgb
             Find<TextBlock>("NoColour").Text = painted ? "This uses the keys you painted. To change them, select the Per-key effect."
                 : KeyboardMic ? "The keyboard listens with its own microphone, under the space bar, and lights itself: the louder the sound, the further the light reaches. The colors are fixed, and the picture shows only those.\n\nIt also works without this app: on the Standard layer, press Fn + \\ until it appears."
                 : Effects.BuiltIn(p.Effect) != 0 ? "The keyboard draws this effect by itself, so the app can only set its brightness, and the picture above stays dark.\n\nIt also works without this app: on the Standard layer, press Fn + \\ until it appears." : Mode.EffectNames[(int)ColourSource] + " uses its own colors, so there is nothing to pick.";
-            if (p.Effect == EffectKind.Controller) Find<TextBlock>("NoColour").Text = "Lights keys while you hold buttons on a game controller. Choose Set up buttons to pick each button's keys and color.\n\nThe app remembers every controller's buttons and brings them back when you connect it.";
+            ShowIf("ControllersPanel", p.Effect == EffectKind.Controller);
+            if (p.Effect == EffectKind.Controller) ShowIf("NoColour", false);
             string secondColour = Effects.SecondColour(ColourSource);
             ShowIf("TargetPanel", secondColour != null);
             Find<RadioButton>("TargetMain").Content = ColourSource == EffectKind.SoundBars ? "Base" : "Main";
@@ -501,7 +502,7 @@ namespace Gk64Rgb
             Find<Button>("OpenButtons").Click += delegate { SetUpButtons(); };
             Find<Button>("AddButton").Click += delegate
             {
-                ControllerState s = engine.Controller;
+                ControllerState s = Selected;
                 capturing = capturing != null || s == null ? null : new Dictionary<string, double>(s.Inputs);
                 SyncButtons();
             };
@@ -515,27 +516,79 @@ namespace Gk64Rgb
             released.ValueChanged += delegate { if (!syncing) { chosen.Released = (int)Math.Round(released.Value); ButtonsChanged(); ShowHold(); } };
             Slider time = Find<Slider>("HoldTime");
             time.ValueChanged += delegate { if (!syncing) { chosen.TransitionMs = (int)Math.Round(time.Value / 50) * 50; ButtonsChanged(); ShowHold(); } };
+            ComboBox box = Find<ComboBox>("ControllerChoices");
+            box.SelectionChanged += delegate { if (!syncing && box.SelectedItem != null) { LoadButtons((string)((ComboBoxItem)box.SelectedItem).Tag); SyncControls(); } };
             ListBox list = Find<ListBox>("ButtonList");
             list.SelectionChanged += delegate { if (!syncing && list.SelectedIndex >= 0) { chosen = map.Buttons[list.SelectedIndex]; SyncControls(); } };
         }
 
-        public void SetUpButtons() { LoadButtons(true); ShowPage("ButtonsPage"); }
-
-        /// Takes up the buttons of the connected controller, or the ones shown last while none is connected.
-        void LoadButtons(bool fresh)
+        /// Opens the setup of the given controller, or of the one in use.
+        public void SetUpButtons(string id = null)
         {
-            ControllerState s = engine.Controller;
-            string id = s != null ? s.Id : mapId ?? settings.Controllers.Keys.FirstOrDefault();
-            if (id == mapId && !fresh) return;
+            ControllerState used = engine.Controller;
+            LoadButtons(id ?? (used != null ? used.Id : mapId ?? settings.Controllers.Keys.FirstOrDefault()));
+            if (Editing) SyncControls(); else ShowPage("ButtonsPage");
+        }
+
+        void LoadButtons(string id)
+        {
+            capturing = null;
             mapId = id;
             map = null;
-            if (id != null && !settings.Controllers.TryGetValue(id, out map))
+            ControllerState s = Selected;
+            if (id != null && !settings.Controllers.TryGetValue(id, out map) && s != null)
             {
                 map = ControllerMap.For(s);
                 settings.Controllers[id] = map;
                 ButtonsChanged();
             }
             chosen = map == null ? null : map.Buttons.FirstOrDefault();
+        }
+
+        /// The controller being set up, or null while it is not connected.
+        ControllerState Selected
+        {
+            get
+            {
+                ControllerState used = engine.Controller;
+                return used != null && used.Id == mapId ? used : engine.Connected.FirstOrDefault(c => c.Id == mapId);
+            }
+        }
+
+        static Brush StatusBrush(ControllerEntry e) { return new SolidColorBrush(e.InUse ? WpfColor.FromRgb(0x3D, 0xD6, 0x8C) : e.Connected ? WpfColor.FromRgb(0x4C, 0xC2, 0xFF) : WpfColor.FromRgb(0x80, 0x80, 0x80)); }
+
+        /// Lists the controllers on the main page and in the setup's dropdown.
+        void SyncControllers()
+        {
+            List<ControllerEntry> all = ControllerEntry.List(engine.Connected, engine.Controller, settings.Controllers);
+            Panel rows = Find<Panel>("ControllerRows");
+            rows.Children.Clear();
+            foreach (ControllerEntry each in all)
+            {
+                ControllerEntry e = each;
+                DockPanel row = new DockPanel { Width = 232 };
+                Ellipse dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 1, 9, 0), VerticalAlignment = VerticalAlignment.Center, Fill = StatusBrush(e) };
+                TextBlock status = new TextBlock { Text = e.Status, Foreground = (Brush)ui.FindResource("Muted"), Margin = new Thickness(8, 0, 0, 0) };
+                DockPanel.SetDock(status, Dock.Right);
+                row.Children.Add(dot); row.Children.Add(status); row.Children.Add(new TextBlock { Text = e.Name, TextTrimming = TextTrimming.CharacterEllipsis });
+                Button b = new Button { Content = row, Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Stretch, ToolTip = "Set up the buttons of " + e.Name };
+                System.Windows.Automation.AutomationProperties.SetName(b, e.Name + ", " + e.Status);
+                b.Click += delegate { SetUpButtons(e.Id); };
+                rows.Children.Add(b);
+            }
+            if (all.Count == 0) rows.Children.Add(new TextBlock { Text = "None found yet. Connect a game controller and it appears here.", TextWrapping = TextWrapping.Wrap, Foreground = (Brush)ui.FindResource("Muted") });
+
+            bool was = syncing;
+            syncing = true;
+            ComboBox box = Find<ComboBox>("ControllerChoices");
+            box.Items.Clear();
+            foreach (ControllerEntry e in all) box.Items.Add(new ComboBoxItem { Content = e.Name, Tag = e.Id });
+            int at = all.FindIndex(e => e.Id == mapId);
+            box.SelectedIndex = at;
+            syncing = was;
+            Find<TextBlock>("ChoiceStatus").Text = at < 0 ? "No controller" : all[at].Status;
+            Find<Ellipse>("ChoiceDot").Fill = StatusBrush(at < 0 ? new ControllerEntry() : all[at]);
+            Find<Button>("OpenButtons").IsEnabled = all.Count > 0;
         }
 
         void ButtonsChanged() { engine.SetControllers(settings.Controllers); QueueSave(); }
@@ -559,12 +612,12 @@ namespace Gk64Rgb
                 }
             list.SelectedIndex = map == null ? -1 : map.Buttons.IndexOf(chosen);
             list.ScrollIntoView(list.SelectedItem);
-            bool connected = engine.Controller != null, asking = capturing != null;
+            bool connected = Selected != null, asking = capturing != null;
             Button add = Find<Button>("AddButton");
-            add.IsEnabled = connected; add.Content = asking ? "Cancel" : "Add button";
+            add.IsEnabled = connected; add.Content = asking ? "Cancel" : "Add";
             Find<Button>("RemoveButton").IsEnabled = chosen != null && !asking;
             Find<TextBlock>("ButtonName").Text = asking ? "Add button" : chosen != null ? ControllerNames.Of(map.Kind, chosen.Input) : map != null ? map.Name : "No controller";
-            Find<TextBlock>("ButtonHelp").Text = asking ? "Press a button on the controller now." : chosen != null ? "" : connected ? "Choose Add button, then press the button on the controller." : "Connect a game controller to set up its buttons.";
+            Find<TextBlock>("ButtonHelp").Text = asking ? "Press a button on the " + map.Name + " now." : chosen != null ? "" : connected ? "Choose Add, then press the button on the controller." : map != null ? "Connect this controller to add buttons." : "Connect a game controller to set up its buttons.";
             ShowIf("ButtonHelp", asking || chosen == null);
             ShowIf("ButtonOptions", !asking && chosen != null);
             bool colour = chosen != null && chosen.Action == ButtonAction.Color;
@@ -575,6 +628,7 @@ namespace Gk64Rgb
                 ShowIf("HoldPanel", !colour);
                 ShowHold();
             }
+            ShowIf("ControllersPanel", false);
             ShowIf("ColourPanel", colour); ShowIf("TargetPanel", false); ShowIf("PalettePanel", false); ShowIf("NoColour", !colour);
             Find<TextBlock>("NoColour").Text = chosen == null ? "" : "This button sets how bright its keys are, whatever they are showing, so there is no color to pick.\n\nTriggers and whammy bars change it gradually.";
             syncing = false;
@@ -592,20 +646,31 @@ namespace Gk64Rgb
             if (item != null) ((Ellipse)((StackPanel)item.Content).Children[0]).Fill = new SolidColorBrush(ToWpf(Colour.Parse(chosen.Color)));
         }
 
-        string shownController = "";
+        string shownControllers = "", usedId;
+        bool usedPressed;
 
-        /// Runs with the preview: notices controllers coming and going, and the press that "Add button" waits for.
+        /// Runs with the preview: notices controllers coming, going and being used, and the press that "Add" waits for.
         void WatchController()
         {
             if (settings.Current.Effect != EffectKind.Controller) { if (Editing) ShowPage(null); return; }
-            ControllerState s = engine.Controller;
-            string now = s == null ? "No controller connected" : s.Name + " connected";
-            Find<TextBlock>("ControllerName").Text = now;
-            if (now + (s == null ? "" : s.Id) != shownController)
+            ControllerState used = engine.Controller;
+            string id = used == null ? null : used.Id;
+            // Pressing something on another controller moves the setup to that one, except while "Add" waits for this one.
+            bool pressed = used != null && used.Inputs.Any(i => i.Value > 0.5 && i.Key != "Tilt");
+            bool switched = used != null && id != mapId && (id != usedId || pressed && !usedPressed) && (capturing == null || Selected == null);
+            usedId = id; usedPressed = pressed;
+            if (Editing && switched) { LoadButtons(id); SyncControls(); }
+
+            string now = id + "|" + mapId + "|" + string.Join("|", engine.Connected.Select(c => c.Id)) + "|" + settings.Controllers.Count;
+            if (now != shownControllers)
             {
-                shownController = now + (s == null ? "" : s.Id);
-                if (Editing) { capturing = null; LoadButtons(false); SyncControls(); }
+                shownControllers = now;
+                Find<TextBlock>("ControllerName").Text = used == null ? "No controller connected" : used.Name + " in use";
+                if (capturing != null && Selected == null) capturing = null;
+                SyncControllers();
+                SyncButtons();
             }
+            ControllerState s = Selected;
             if (capturing == null || s == null) return;
             foreach (KeyValuePair<string, double> i in s.Inputs.OrderByDescending(x => x.Value))
             {
@@ -625,7 +690,7 @@ namespace Gk64Rgb
         Rgb[] ButtonsPicture()
         {
             ControllerState s = engine.Controller;
-            if (map == null || capturing == null && s != null && map.Buttons.Any(b => s.Inputs.ContainsKey(b.Input) && s.Inputs[b.Input] > 0.3)) return null;
+            if (map == null || capturing == null && s != null && s.Id == mapId && map.Buttons.Any(b => s.Inputs.ContainsKey(b.Input) && s.Inputs[b.Input] > 0.3)) return null;
             Rgb[] frame = new Rgb[Protocol.LedCount];
             foreach (ButtonLight b in map.Buttons.OrderBy(x => x == chosen))
                 foreach (string k in b.Keys)
