@@ -138,7 +138,11 @@
       <UniformGrid DockPanel.Dock="Bottom" Columns="2" Margin="0,8,-6,0"><Button x:Name="AddButton" Content="Add" Margin="0,0,6,0" ToolTip="Add a button by pressing it on the controller"/><Button x:Name="RemoveButton" Content="Remove" Margin="0,0,6,0"/></UniformGrid>
       <ListBox x:Name="ButtonList" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Controller buttons"/>
     </DockPanel></Border>
-    <Border x:Name="ButtonCard" Grid.Column="2" Style="{StaticResource CardBox}" Visibility="Collapsed"><StackPanel>
+    <DockPanel x:Name="ButtonCard" Grid.Column="2" Visibility="Collapsed">
+    <Border x:Name="GroupsCard" DockPanel.Dock="Bottom" Style="{StaticResource CardBox}" Padding="16,10" Margin="0,8,0,0" ToolTip="While you hold several buttons that light the same keys, those keys are divided into this many&#x0a;groups from left to right, and the colors take turns. For all buttons of this controller."><DockPanel>
+      <TextBlock Text="Colors held together" VerticalAlignment="Center"/><TextBlock x:Name="GroupsValue" DockPanel.Dock="Right" Width="92" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+      <Slider x:Name="Groups" Minimum="1" Maximum="15" SmallChange="1" LargeChange="1" Margin="14,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Groups for colors held together"/></DockPanel></Border>
+    <Border Style="{StaticResource CardBox}"><StackPanel>
       <TextBlock x:Name="ButtonName" Style="{StaticResource Heading}"/>
       <TextBlock x:Name="ButtonHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
       <StackPanel x:Name="ButtonOptions">
@@ -153,7 +157,7 @@
         <WrapPanel><Button x:Name="AllKeys" Content="Whole keyboard" Margin="0,0,6,0"/><Button x:Name="NoKeys" Content="No keys"/></WrapPanel>
         <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="Click or drag across the keyboard above to add keys to this button, right-click to take them away."/>
       </StackPanel>
-    </StackPanel></Border>
+    </StackPanel></Border></DockPanel>
     <Border x:Name="ProfilesCard" Style="{StaticResource CardBox}"><DockPanel>
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Profiles"/>
       <Button x:Name="OpenKeyboard" ToolTipService.ShowOnDisabled="True" ToolTipService.InitialShowDelay="200" DockPanel.Dock="Bottom" Content="Save to keyboard" Margin="0,6,0,0"/>

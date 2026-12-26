@@ -573,6 +573,8 @@ namespace Gk64Rgb
             released.ValueChanged += delegate { if (!syncing) { chosen.Released = (int)Math.Round(released.Value); ButtonsChanged(); ShowHold(); } };
             Slider time = Find<Slider>("HoldTime");
             time.ValueChanged += delegate { if (!syncing) { chosen.TransitionMs = (int)Math.Round(time.Value / 50) * 50; ButtonsChanged(); ShowHold(); } };
+            Slider groups = Find<Slider>("Groups");
+            groups.ValueChanged += delegate { if (!syncing) { map.Groups = (int)Math.Round(groups.Value); ButtonsChanged(); ShowGroups(); } };
             ComboBox box = Find<ComboBox>("ControllerChoices");
             box.SelectionChanged += delegate { if (!syncing && box.SelectedItem != null) { LoadButtons((string)((ComboBoxItem)box.SelectedItem).Tag); SyncControls(); } };
             ListBox list = Find<ListBox>("ButtonList");
@@ -676,6 +678,8 @@ namespace Gk64Rgb
             Find<TextBlock>("ButtonHelp").Text = asking ? "Press a button on the " + map.Name + " now." : chosen != null ? "" : connected ? "Choose Add, then press the button on the controller." : map != null ? "Connect this controller to add buttons." : "Connect a game controller to set up its buttons.";
             ShowIf("ButtonHelp", asking || chosen == null);
             ShowIf("ButtonOptions", !asking && chosen != null);
+            ShowIf("GroupsCard", map != null);
+            if (map != null) { Find<Slider>("Groups").Value = map.Groups; ShowGroups(); }
             bool colour = chosen != null && chosen.Action == ButtonAction.Color;
             if (chosen != null)
             {
@@ -689,6 +693,8 @@ namespace Gk64Rgb
             Find<TextBlock>("NoColour").Text = chosen == null ? "" : "This button sets how bright its keys are, whatever they are showing, so there is no color to pick.\n\nTriggers and whammy bars change it gradually.";
             syncing = false;
         }
+
+        void ShowGroups() { Find<TextBlock>("GroupsValue").Text = map.Groups == 1 ? "Last one only" : map.Groups == ControllerMap.EveryKey ? "Every key" : map.Groups + " groups"; }
 
         void ShowHold()
         {

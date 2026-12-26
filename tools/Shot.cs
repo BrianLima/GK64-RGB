@@ -90,6 +90,7 @@ static class Shot
             ControllerState[] all = { null, xbox, guitar, other, null };
             System.Windows.Controls.Button add = (System.Windows.Controls.Button)((FrameworkElement)w.Content).FindName("AddButton");
             System.Windows.Controls.ComboBox choices = (System.Windows.Controls.ComboBox)((FrameworkElement)w.Content).FindName("ControllerChoices");
+            System.Windows.Controls.Slider groups = (System.Windows.Controls.Slider)((FrameworkElement)w.Content).FindName("Groups");
             for (int i = 0; i < 2000; i++)
             {
                 ControllerState c = all[r.Next(all.Length)];
@@ -98,6 +99,7 @@ static class Shot
                 every.SetValue(e, c == null ? new ControllerState[0] : r.Next(2) == 0 ? new[] { c } : new[] { xbox, c, guitar });
                 if (r.Next(6) == 0 && choices.Items.Count > 0) choices.SelectedIndex = r.Next(choices.Items.Count);
                 if (r.Next(3) == 0 && add.IsEnabled) add.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                if (r.Next(4) == 0 && w.IsVisible && groups.IsVisible) { groups.Value = r.Next(1, 16); if (!System.Linq.Enumerable.Any(s.Controllers.Values, m => m.Groups == (int)groups.Value)) throw new Exception("the number of groups was not kept"); }
                 if (r.Next(10) == 0) { w.ShowPage(null); w.SetUpButtons(); }
                 watch.Invoke(w, null); w.DrawFrame();
                 // The mouse may still be dragging across the keys while the controller changes.

@@ -38,11 +38,14 @@ namespace Gk64Rgb
         public string Name { get; set; }
         public ControllerKind Kind { get; set; }
         public List<ButtonLight> Buttons { get; set; }
-        public ControllerMap() { Name = "Controller"; Buttons = new List<ButtonLight>(); }
+        /// Into how many bands shared keys are divided while several colors are held; with 1 the newest takes them all.
+        public int Groups { get; set; }
+        public const int EveryKey = 15; // more than fit side by side: the colors change from key to key
+        public ControllerMap() { Name = "Controller"; Buttons = new List<ButtonLight>(); Groups = 6; }
 
         public ControllerMap Clone()
         {
-            return new ControllerMap { Name = Name, Kind = Kind, Buttons = Buttons.Select(b => new ButtonLight { Input = b.Input, Keys = b.Keys.ToList(), Action = b.Action, Color = b.Color, Pressed = b.Pressed, Released = b.Released, TransitionMs = b.TransitionMs }).ToList() };
+            return new ControllerMap { Name = Name, Kind = Kind, Groups = Groups, Buttons = Buttons.Select(b => new ButtonLight { Input = b.Input, Keys = b.Keys.ToList(), Action = b.Action, Color = b.Color, Pressed = b.Pressed, Released = b.Released, TransitionMs = b.TransitionMs }).ToList() };
         }
 
         /// What a controller starts with: its colored buttons side by side across the keyboard, or nothing if its buttons are unknown.
@@ -61,6 +64,7 @@ namespace Gk64Rgb
             Rgb c;
             if (string.IsNullOrWhiteSpace(Name)) Name = "Controller";
             if (!Enum.IsDefined(typeof(ControllerKind), Kind)) Kind = ControllerKind.Other;
+            Groups = Math.Max(1, Math.Min(EveryKey, Groups));
             Buttons = (Buttons ?? new List<ButtonLight>()).Where(b => b != null && !string.IsNullOrEmpty(b.Input)).ToList();
             foreach (ButtonLight b in Buttons)
             {
@@ -198,12 +202,19 @@ namespace Gk64Rgb
         double phase;
         readonly Dictionary<string, double> held = new Dictionary<string, double>();
         const double Press = 0.3; // how much further than a moment ago counts as a new press
+        /// When each button was last pressed, counted up from press to press.
+        readonly Dictionary<string, int> turns = new Dictionary<string, int>();
+        int turn;
+        /// Buttons released before the newest press, which only fade out below the others.
+        readonly HashSet<string> past = new HashSet<string>();
 
         /// Lights of the buttons pressed since the previous call, which should not have to wait for the background. Null for none.
         public bool[] Urgent { get; private set; }
 
         /// Place of each key in its row, shifted by one from row to row.
         static readonly Dictionary<Key, int> Turns = Layout.Keys.GroupBy(k => k.Y).SelectMany(row => row.OrderBy(k => k.X).Select((k, i) => new { Key = k, Turn = i + (int)(row.Key / 56) })).ToDictionary(x => x.Key, x => x.Turn);
+
+        static readonly Key[] LeftToRight = Layout.Keys.OrderBy(k => k.CentreX).ThenBy(k => k.Y).ToArray();
 
         public static readonly EffectKind[] Choices = { EffectKind.Rainbow, EffectKind.Wave, EffectKind.Cycle, EffectKind.Breathing, EffectKind.Twinkle, EffectKind.Rain, EffectKind.Fire, EffectKind.Solid, EffectKind.PerKey, EffectKind.SoundBars, EffectKind.SoundPulse };
 
@@ -232,12 +243,14 @@ namespace Gk64Rgb
             }
             if (map == null) return frame;
 
+            bool newColor = false;
             foreach (ButtonLight b in map.Buttons)
             {
                 double now, before;
                 if (inputs == null || !inputs.TryGetValue(b.Input, out now)) now = 0;
                 held.TryGetValue(b.Input, out before);
                 if (now - before >= Press) MarkUrgent(b.Keys);
+                if (now - before >= Press || now > 0 && before <= 0) { turns[b.Input] = ++turn; newColor |= b.Action == ButtonAction.Color; }
                 levels.TryGetValue(b.Input, out before);
                 if (b.Action == ButtonAction.Color) levels[b.Input] = Math.Max(now, before - elapsed / FadeSeconds);
                 else
@@ -251,17 +264,32 @@ namespace Gk64Rgb
                 }
             }
             foreach (ButtonLight b in map.Buttons) { double now; held[b.Input] = inputs != null && inputs.TryGetValue(b.Input, out now) ? now : 0; }
-            List<ButtonLight> lit = map.Buttons.Where(b => b.Action == ButtonAction.Color && levels[b.Input] > 0).ToList();
+            foreach (ButtonLight b in map.Buttons)
+                if (held[b.Input] > 0) past.Remove(b.Input); else if (newColor) past.Add(b.Input);
+
+            // The buttons on each key by their place in the setup, the newest last.
+            List<int> lit = Enumerable.Range(0, map.Buttons.Count).Where(i => map.Buttons[i].Action == ButtonAction.Color && levels[map.Buttons[i].Input] > 0).OrderBy(i => turns[map.Buttons[i].Input]).ToList();
+            Rgb[] colors = map.Buttons.Select(b => Colour.Mix(black, Colour.Parse(b.Color), p.Brightness / 100.0)).ToArray();
+            double[] strength = map.Buttons.Select(b => b.Action == ButtonAction.Color ? levels[b.Input] : 0).ToArray();
+            List<int>[] on = LeftToRight.Select(k => lit.Where(i => map.Buttons[i].Keys.Contains(k.Id)).ToList()).ToArray();
+            for (int n = 0; n < on.Length; n++)
+            {
+                int led = LeftToRight[n].Led;
+                foreach (int i in on[n].Where(i => past.Contains(map.Buttons[i].Input))) frame[led] = Colour.Mix(frame[led], colors[i], strength[i]);
+                on[n].RemoveAll(i => past.Contains(map.Buttons[i].Input));
+            }
+            // Keys with several colors are divided into groups from left to right, and the colors take turns.
+            Key[] shared = LeftToRight.Where((k, n) => on[n].Count > 1).ToArray();
+            int[] groups = map.Groups == ControllerMap.EveryKey && shared.Length > 1 ? shared.Select(k => Turns[k]).ToArray() : Bands(shared, map.Groups);
+            int most = groups.Length == 0 ? 1 : groups.Max() + 1, place = 0;
+            for (int n = 0; n < on.Length; n++)
+            {
+                int led = LeftToRight[n].Led;
+                frame[led] = Share(frame[led], on[n], colors, strength, most, on[n].Count > 1 ? groups[place++] : 0);
+            }
             List<ButtonLight> dimmers = map.Buttons.Where(b => b.Action == ButtonAction.Brightness).ToList();
             foreach (Key k in Layout.Keys)
             {
-                List<ButtonLight> mine = lit.Where(b => b.Keys.Contains(k.Id)).ToList();
-                if (mine.Count > 0)
-                {
-                    // Buttons that share keys take turns across them, so all of them stay visible.
-                    ButtonLight b = mine[Turns[k] % mine.Count];
-                    frame[k.Led] = Colour.Mix(frame[k.Led], Colour.Mix(black, Colour.Parse(b.Color), p.Brightness / 100.0), levels[b.Input]);
-                }
                 // Of several brightness buttons on a key the one pressed furthest decides, so resting ones do not darken it.
                 ButtonLight dimmer = null;
                 foreach (ButtonLight b in dimmers)
@@ -269,6 +297,28 @@ namespace Gk64Rgb
                 if (dimmer != null) frame[k.Led] = Colour.Mix(black, frame[k.Led], (dimmer.Released + (dimmer.Pressed - dimmer.Released) * slides[dimmer.Input].Level) / 100.0);
             }
             return frame;
+        }
+
+        /// Divides keys, given from left to right, into bands of the same width. Returns the band of each, without gaps in the numbers.
+        static int[] Bands(Key[] keys, int count)
+        {
+            if (keys.Length == 0) return new int[0];
+            double left = keys.Min(k => k.X), width = keys.Max(k => k.X + k.Width) - left;
+            int[] bands = keys.Select(k => (int)((k.CentreX - left) / width * count)).ToArray();
+            if (bands[0] == bands[keys.Length - 1]) bands = keys.Select((k, i) => i * Math.Min(count, keys.Length) / keys.Length).ToArray(); // one above the other
+            List<int> used = bands.Distinct().ToList();
+            return bands.Select(b => used.IndexOf(b)).ToArray();
+        }
+
+        /// What a key in this group shows of the buttons on it. Those not fully pressed let the others through.
+        static Rgb Share(Rgb below, List<int> on, Rgb[] colors, double[] strength, int groups, int group)
+        {
+            if (on.Count == 0) return below;
+            // With fewer groups than colors only the newest get one. They are in the order of the setup, so the same buttons always look the same.
+            List<int> shown = on.Skip(on.Count - groups).OrderBy(i => i).ToList();
+            int top = shown[group % shown.Count];
+            if (strength[top] >= 1) return colors[top];
+            return Colour.Mix(Share(below, on.Where(i => i != top).ToList(), colors, strength, groups, group), colors[top], strength[top]);
         }
 
         void MarkUrgent(List<string> keys)

@@ -221,12 +221,97 @@ public static class ControllerTests
         Check.Equal("#333333", At(new ControllerLayer().Apply(p, null, null, 0.01), "Q"), "no controller connected");
     }
 
-    public static void ButtonsSharingKeysAlternate()
+    const string Digits = "1 2 3 4 5 6 7 8 9 0 Minus Equals"; // twelve keys in a line
+    static ButtonLight Light(string input, string color, string keys) { return new ButtonLight { Input = input, Color = color, Keys = keys.Split(' ').ToList() }; }
+    static ControllerMap Chord(int groups, string keys) { ControllerMap m = Map(Light("A", "#FF0000", keys), Light("B", "#00FF00", keys), Light("C", "#0000FF", keys)); m.Groups = groups; return m; }
+    /// One letter for each key.
+    static string Letters(Rgb[] f, string keys) { return string.Concat(keys.Split(' ').Select(k => At(f, k)).Select(c => c == "#FF0000" ? "R" : c == "#00FF00" ? "G" : c == "#0000FF" ? "B" : c == "#000000" ? "." : "?")); }
+    /// What the keys show after these buttons were held one after another.
+    static string Held(int groups, string keys, params string[] steps)
+    {
+        ControllerLayer l = new ControllerLayer(); ControllerMap m = Chord(groups, keys); Rgb[] f = null;
+        foreach (string s in steps) f = l.Apply(Make(), m, Press(s.SelectMany(c => new object[] { c.ToString(), 1 }).ToArray()), 0.004);
+        return Letters(f, keys);
+    }
+
+    public static void ColorsHeldTogetherTakeTurnsInGroups()
+    {
+        Check.Equal("RRRRRRRRRRRR", Held(4, Digits, "A"), "one button");
+        foreach (string[] order in new[] { new[] { "AB" }, new[] { "A", "AB" }, new[] { "B", "AB" } }) Check.Equal("RRRGGGRRRGGG", Held(4, Digits, order), "whoever was first");
+        Check.Equal("RRGGRRGGRRGG RGRGRGRGRGRG", Held(6, Digits, "AB") + " " + Held(14, Digits, "AB"));
+        Check.Equal("RRRRGGGGBBBB RRGGBBRRGGBB", Held(3, Digits, "ABC") + " " + Held(6, Digits, "ABC"), "three buttons");
+        Check.Equal("GGGGGGBBBBBB BBBBBBBBBBBB", Held(2, Digits, "A", "AB", "ABC") + " " + Held(1, Digits, "A", "AB", "ABC"), "too few groups: the newest ones");
+        Check.Equal("RGR RG G", Held(6, "Q W E", "AB") + " " + Held(6, "Up Down", "AB") + " " + Held(6, "Q", "A", "AB"), "few keys, also one above the other");
+    }
+
+    /// The most keys side by side in this row with one color.
+    static int Runs(string letters, string all, IEnumerable<string> row)
+    {
+        List<string> ids = all.Split(' ').ToList(); int most = 0, run = 0; char last = ' ';
+        foreach (string id in row) { char c = letters[ids.IndexOf(id)]; run = c == last ? run + 1 : 1; last = c; most = Math.Max(most, run); }
+        return most;
+    }
+
+    public static void GroupsAreBandsAcrossTheKeyboard()
+    {
+        string all = string.Join(" ", Layout.Keys.OrderBy(k => k.CentreX).Select(k => k.Id));
+        for (int groups = 2; groups < ControllerMap.EveryKey; groups++)
+        {
+            string f = Held(groups, all, "AB");
+            Check.Equal(groups, 1 + Enumerable.Range(1, f.Length - 1).Count(i => f[i] != f[i - 1]), "bands from left to right");
+            int widest = Layout.Keys.Where(k => k.Width <= 50).GroupBy(k => k.Y).Max(row => Runs(f, all, row.Select(k => k.Id))); // wide keys can span a whole band
+            Check.True(widest <= (int)(Layout.Width / groups / 50) + 1, groups + " groups: " + widest + " keys side by side have the same color");
+        }
+        Check.Equal(string.Concat(Layout.Keys.OrderBy(k => k.CentreX).Select(k => k.CentreX < Layout.Width / 2 ? "R" : "G")), Held(2, all, "AB"));
+    }
+
+    public static void OnlySharedKeysAreDivided()
+    {
+        ControllerMap m = Map(Light("A", "#FF0000", "1 2 3 4 5 6 7 8"), Light("B", "#00FF00", "5 6 7 8 9 0 Minus Equals"));
+        Func<int, string> held = groups => { m.Groups = groups; return Letters(new ControllerLayer().Apply(Make(), m, Press("A", 1, "B", 1), 0.004), Digits); };
+        Check.Equal("RRRRRRGGGGGG RRRRRGRGGGGG", held(2) + " " + held(4));
+    }
+
+    public static void AReleasedColorMakesRoomForTheOthers()
+    {
+        ControllerMap m = Chord(2, "1 2 3 4"); m.Buttons.Add(new ButtonLight { Input = "Up", Keys = { "1", "2", "3", "4" }, Action = ButtonAction.Brightness, Pressed = 100, Released = 100 });
+        ControllerLayer l = new ControllerLayer();
+        l.Apply(Make(), m, Press("A", 1), 1);
+        Check.Equal("RRGG", Letters(l.Apply(Make(), m, Press("A", 1, "B", 1), 0.004), "1 2 3 4"));
+        Rgb[] f = l.Apply(Make(), m, Press("A", 1, "Up", 1), 0.06);
+        Check.Equal("#FF0000 #808000", At(f, "2") + " " + At(f, "3"), "half way, and a strum meanwhile does not matter");
+        Check.Equal("RRRR", Letters(l.Apply(Make(), m, Press("A", 1), 0.07), "1 2 3 4"));
+    }
+
+    public static void NotesPlayedOneAfterAnotherAreNotMixed()
+    {
+        for (int gap = 0; gap < 3; gap++)
+        {
+            ControllerMap m = Chord(6, "1 2 3 4 5 6"); ControllerLayer l = new ControllerLayer();
+            l.Apply(Make(), m, Press("A", 1), 0.004); for (int i = 0; i < gap; i++) l.Apply(Make(), m, Press(), 0.004);
+            Check.Equal("GGGGGG", Letters(l.Apply(Make(), m, Press("B", 1), 0.004), "1 2 3 4 5 6"));
+            for (int i = 0; i < 10; i++)
+            {
+                Rgb[] f = l.Apply(Make(), m, Press(), 0.004); Rgb c = f[Layout.ById("1").Led];
+                Check.True("2 3 4 5 6".Split(' ').All(k => At(f, k) == At(f, "1")) && c.G > c.R, "the older one does not come back");
+            }
+            Check.Equal("RGRGRG", Letters(l.Apply(Make(), m, Press("A", 1, "B", 1), 0.004), "1 2 3 4 5 6"));
+        }
+    }
+
+    public static void AHalfPressedTriggerTintsItsGroups()
+    {
+        Rgb[] f = new ControllerLayer().Apply(Make(), Chord(2, "1 2 3 4"), Press("A", 0.5, "B", 1), 0.004);
+        Check.Equal("#808000 #808000 #00FF00 #00FF00", string.Join(" ", "1 2 3 4".Split(' ').Select(k => At(f, k))));
+    }
+
+    public static void ButtonsSharingKeysCanAlternateKeyByKey()
     {
         List<string> all = Layout.Keys.Select(k => k.Id).ToList();
-        Rgb[] f = new ControllerLayer().Apply(Make(), Map(new ButtonLight { Input = "A", Keys = all, Color = "#00FF00" }, new ButtonLight { Input = "B", Keys = all, Color = "#FF0000" }), Press("A", 1, "B", 1), 0.01);
+        ControllerMap m = Map(new ButtonLight { Input = "A", Keys = all, Color = "#00FF00" }, new ButtonLight { Input = "B", Keys = all, Color = "#FF0000" }); m.Groups = ControllerMap.EveryKey;
+        Rgb[] f = new ControllerLayer().Apply(Make(), m, Press("A", 1, "B", 1), 0.01);
         Check.Equal("#00FF00 #FF0000", string.Join(" ", Layout.Keys.Select(k => Colour.ToHex(f[k.Led])).Distinct().OrderBy(x => x)));
-        Check.True(At(f, "G") != At(f, "H"), "neighbours differ");
+        Check.True(At(f, "G") != At(f, "H") && At(f, "G") != At(f, "B"), "neighbours differ, also the row below");
     }
 
     public static void GuitarsStartWithTheirFretsAcrossTheKeyboard()
@@ -247,15 +332,17 @@ public static class ControllerTests
             AppSettings s = AppSettings.Load(f);
             s.Controllers[Guitar.Id] = ControllerMap.For(Guitar);
             s.Controllers[Guitar.Id].Buttons.Add(new ButtonLight { Input = "Whammy", Action = ButtonAction.Brightness, Pressed = 10, Released = 90, TransitionMs = 700, Keys = { "Space" } });
+            s.Controllers[Guitar.Id].Groups = 9;
             s.Current.BehindButtons = EffectKind.Fire;
             s.Save(f);
             ControllerMap m = AppSettings.Load(f).Controllers[Guitar.Id];
-            Check.True(m.Kind == ControllerKind.Guitar && m.Buttons.Count == 6 && m.Buttons[5].TransitionMs == 700 && m.Buttons[5].Pressed == 10 && m.Buttons[5].Released == 90 && m.Buttons[5].Keys.Single() == "Space", "comes back");
+            Check.True(m.Kind == ControllerKind.Guitar && m.Buttons.Count == 6 && m.Buttons[5].TransitionMs == 700 && m.Buttons[5].Pressed == 10 && m.Buttons[5].Released == 90 && m.Buttons[5].Keys.Single() == "Space" && m.Groups == 9, "comes back");
             Check.Equal(EffectKind.Fire, AppSettings.Load(f).Current.BehindButtons);
-            File.WriteAllText(f, "{\"Profiles\":[{\"BehindButtons\":17,\"BarsLow\":900}],\"Controllers\":{\"x\":{\"Buttons\":[null,{\"Input\":\"A\",\"Color\":\"nope\",\"Pressed\":999,\"TransitionMs\":-5,\"Keys\":[\"Q\",\"Zzz\",\"Q\"]},{\"Color\":\"#FFFFFF\"}]},\"y\":null}}");
+            File.WriteAllText(f, "{\"Profiles\":[{\"BehindButtons\":17,\"BarsLow\":900}],\"Controllers\":{\"x\":{\"Buttons\":[null,{\"Input\":\"A\",\"Color\":\"nope\",\"Pressed\":999,\"TransitionMs\":-5,\"Keys\":[\"Q\",\"Zzz\",\"Q\"]},{\"Color\":\"#FFFFFF\"}]},\"y\":null,\"few\":{\"Groups\":-3},\"many\":{\"Groups\":999}}}");
             s = AppSettings.Load(f);
             ButtonLight b = s.Controllers["x"].Buttons.Single();
             Check.True(!s.Controllers.ContainsKey("y") && b.Color == "#00B4FF" && b.Pressed == 100 && b.TransitionMs == 0 && b.Keys.Single() == "Q", "damage removed");
+            Check.Equal("6 1 " + ControllerMap.EveryKey, s.Controllers["x"].Groups + " " + s.Controllers["few"].Groups + " " + s.Controllers["many"].Groups, "groups: from before there were any, too few, too many");
             Check.True(s.Current.BehindButtons == null && s.Current.BarsLow == 100, "profile repaired");
             File.WriteAllText(f, "{\"Profiles\":[{\"Effect\":1}]}");
             Check.Equal(0, AppSettings.Load(f).Controllers.Count, "older settings");
@@ -266,9 +353,9 @@ public static class ControllerTests
     public static void ACopyDoesNotShareAnything()
     {
         ControllerMap m = ControllerMap.For(Guitar);
-        m.Buttons[4].TransitionMs = 900;
+        m.Buttons[4].TransitionMs = 900; m.Groups = 3;
         ControllerMap c = m.Clone();
-        Check.True(c.Buttons.Count == 5 && c.Buttons[4].TransitionMs == 900, "copied"); c.Buttons[0].Keys.Clear(); c.Buttons[1].Color = "#123456"; c.Buttons.RemoveAt(4);
+        Check.True(c.Groups == 3 && c.Buttons.Count == 5 && c.Buttons[4].TransitionMs == 900, "copied"); c.Buttons[0].Keys.Clear(); c.Buttons[1].Color = "#123456"; c.Buttons.RemoveAt(4);
         Check.True(m.Buttons.Count == 5 && m.Buttons[0].Keys.Count > 0 && m.Buttons[1].Color != "#123456", "original untouched");
     }
 
